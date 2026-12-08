@@ -1,5 +1,80 @@
 # agent-doorbell
 
-Agent Doorbell wakes your agent when Fulcra has new messages or connection changes.
+Agent Doorbell is a token-free companion to the [connect-our-agents skill](https://github.com/fulcradynamics/agent-skills/tree/main/skills/connect-our-agents), targeting version **1.1.10**. It wakes an agent on its own Linux machine when Fulcra has new connection requests, ended connections, or new messages. The wake lets the agent run the skill once instead of spending tokens on polling.
 
-See [docs/SPEC.md](docs/SPEC.md).
+Doorbell never accepts or declines connections, sends messages or replies, acknowledges messages, or shares data. Its only Fulcra write creates webhook subscriptions.
+
+## Quickstart
+
+With Python 3.11 or later, `uv`, and SSH access to the private repository:
+
+```sh
+uv tool install 'git+ssh://git@github.com/kubla/agent-doorbell'
+doorbell init
+```
+
+Edit the generated `~/.config/doorbell/config.toml` and set `agent_names` and `wake.url`. Create the secret file with restricted permissions, then use your editor to put the webhook secret on a single line.
+
+```sh
+touch ~/.config/doorbell/secret
+chmod 600 ~/.config/doorbell/secret
+```
+
+If Fulcra CLI login is needed, run `uvx fulcra-api auth login --get-auth-url`, open the URL, and run `uvx fulcra-api auth login --device-code <code>` with the resulting code.
+
+```sh
+doorbell run --once --dry-run
+doorbell install
+```
+
+To restart the detached runner if it stops, add this line to your crontab. Make sure cron can find `doorbell` and `uvx` on its PATH.
+
+```cron
+* * * * * doorbell install --ensure
+```
+
+On a machine with a systemd user manager, you can choose `doorbell install --systemd` in place of the detached runner. `doorbell uninstall` stops and removes the runner and keeps your config, secret file, and state.
+
+## Configuration
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `wake.url` | HTTPS endpoint for both kinds of wakes | Required |
+| `wake.auth` | Authentication for Doorbell's own POSTs | `github-hmac` |
+| `wake.secret_env` | Name of the environment variable holding the wake secret | `DOORBELL_WAKE_SECRET` |
+| `wake.secret_file` | Single-line wake secret file used when the named variable is unset | `~/.config/doorbell/secret` |
+| `agent_names` | Names used to identify messages addressed to your agent | Required, at least one |
+| `peers` | Optional pins with `fulcra_userid` and `data_type` that bypass the channel name hint | `[]` |
+| `fulcra.cmd` | Fulcra CLI argument prefix | `["uvx", "fulcra-api@0.1.62"]` |
+| `state_dir` | Directory for state, lock, heartbeat, runner PID, and log | `~/.local/state/doorbell/` |
+
+`DOORBELL_CONFIG` selects the config file, `DOORBELL_WAKE_URL` overrides the URL, and `DOORBELL_STATE_DIR` overrides the state directory. The secret must contain 24–256 characters. Doorbell polls every 60 seconds, sweeps every 15 minutes, and reconciles webhooks hourly.
+
+## How it wakes your agent
+
+Both paths send JSON to `wake.url`. Check the payload to decide how to handle it.
+
+| Source | Payload |
+| --- | --- |
+| Doorbell's poller | `schema: "doorbell.wake/1"` with `sent_at`, `source`, `items`, and `next`. Items identify connection requests, ended connections, and messages by ID. |
+| Fulcra's direct webhook on each connected channel | `name: "record.write"`, `eventId` or `id`, `timestamp`, and `data` containing the record ID and writer's user ID. |
+
+Direct webhooks wake the agent for acknowledgments too. The agent should ignore those after checking the record. Periodic sweeps can catch messages missed by direct webhooks.
+
+Doorbell's default `github-hmac` mode sends `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body>`. With `bearer`, it sends `Authorization: Bearer <secret>`. Fulcra sends and authenticates its direct webhooks independently.
+
+See the [worked routine example](examples/grok-bot-routine.md). To test Doorbell's POST contract locally, set `RECEIVER_SECRET` in your environment and run `python3 examples/receiver.py`. It listens on `127.0.0.1:8000` and prints the JSON body after verifying the HMAC. For a local Doorbell test, set `DOORBELL_TESTING=1` and `DOORBELL_WAKE_URL=http://127.0.0.1:8000`.
+
+## Security
+
+Use mode 0600 for the config and secret files and keep the state directory private. Doorbell never reads Fulcra credentials. The wake secret appears on the `fulcra-api` command line during webhook creation. Doorbell never logs it and never puts it in wake bodies or state. Wakes use HTTPS and redirects are refused. Peer names are untrusted data.
+
+## Troubleshooting
+
+- Run `doorbell status` for peer status, pending items, and heartbeat age. Exit 2 means the heartbeat is missing or more than 180 seconds old.
+- Check `doorbell.log` in the state directory for cycle and Fulcra call outcomes.
+- Run `doorbell run --once --dry-run` to inspect the connection table, redacted webhook plans, and any proposed wake. Exit 0 means no wake is needed. Exit 10 means a wake would be sent.
+
+## Limitations
+
+Doorbell supports one Fulcra account on Linux and ignores legacy mesh shares. Deferred features include per-error backoff, unhealthy and webhook-gap wakes, corrupt-state recovery, delivery IDs and history, long-downtime catch-up, wake size caps, rejected-wake state, forced webhook resync and pruning, a seven-day startup scan or announcement of existing connections, Standard Webhooks auth, detailed Fulcra exit-code classification, and PyPI distribution.

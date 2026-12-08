@@ -1,6 +1,8 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from agent_doorbell.config import ConfigError, load_config
 from agent_doorbell.model import ChannelRef, Secret
@@ -11,6 +13,7 @@ class ConfigTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "config.toml"
+        self.enterContext(patch.dict(os.environ, {"HOME": directory.name}))
         self.contents = 'agent_names = ["agent"]\n[wake]\nurl = "https://wake.example"\n'
         self.secret = "x" * 24
         self.env = {"DOORBELL_WAKE_SECRET": self.secret}
@@ -92,6 +95,29 @@ cmd = ["fake-fulcra", "--fixture"]
     def test_missing_secret(self):
         self.env.clear()
         self.assert_config_error("24 to 256")
+
+    def test_default_secret_file(self):
+        path = Path.home() / ".config" / "doorbell" / "secret"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"  {self.secret}\n", encoding="utf-8")
+        path.chmod(0o400)
+        config = load_config(self.path, {})
+        self.assertTrue(config.secret.reveal() == self.secret)
+
+    def test_custom_secret_file_and_env_precedence(self):
+        self.contents += 'secret_file = "~/custom-secret"\nsecret_env = "CUSTOM_SECRET"\n'
+        self.write_config()
+        path = Path.home() / "custom-secret"
+        path.write_text(self.secret, encoding="utf-8")
+        path.chmod(0o600)
+        config = load_config(self.path, {})
+        self.assertTrue(config.secret.reveal() == self.secret)
+        path.chmod(0o640)
+        override = "y" * 24
+        config = load_config(self.path, {"CUSTOM_SECRET": override})
+        self.assertTrue(config.secret.reveal() == override)
+        self.env.clear()
+        self.assert_config_error("permissions")
 
     def test_unknown_auth(self):
         self.contents += 'auth = "unknown"\n'

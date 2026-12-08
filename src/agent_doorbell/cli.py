@@ -1,13 +1,14 @@
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import __version__, wake
-from .config import ConfigError, load_config
+from . import __version__, install, wake
+from .config import DEFAULT_FULCRA_CMD, ConfigError, config_path, load_config
 from .cycle import CycleReport, Deps, run_cycle, run_daemon
 from .fulcra import Fulcra
 from .model import Config, Failed
@@ -30,8 +31,7 @@ secret_env = "DOORBELL_WAKE_SECRET"
 _LOG_LIMIT = 5 * 1024 * 1024
 
 
-def _init() -> int:
-    path = Path(os.environ.get("DOORBELL_CONFIG", "~/.config/doorbell/config.toml")).expanduser()
+def _init(path: Path) -> int:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -41,6 +41,45 @@ def _init() -> int:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             file.write(_CONFIG_SKELETON)
         print(path)
+    return 0
+
+
+def _install(args: argparse.Namespace) -> int:
+    path = config_path(os.environ)
+    try:
+        cfg = load_config(path, os.environ)
+    except ConfigError as exc:
+        cfg = None
+        config_error = str(exc)
+
+    if not args.ensure:
+        cmd = cfg.fulcra_cmd if cfg is not None else DEFAULT_FULCRA_CMD
+        if not install.logged_in(cmd):
+            print("Fulcra CLI is not logged in. Run: uvx fulcra-api auth login --get-auth-url, "
+                  "open the URL, then uvx fulcra-api auth login --device-code <code>")
+            return 1
+        if not path.exists():
+            _init(path)
+            print(f"edit {path}, put the secret in ~/.config/doorbell/secret (chmod 600), "
+                  "then rerun doorbell install")
+            return 1
+    if cfg is None:
+        print(config_error, file=sys.stderr)
+        return 1
+    if args.systemd:
+        return install.install_systemd()
+    install.ensure_daemon(cfg.state_dir, quiet=args.ensure)
+    return 0
+
+
+def _uninstall() -> int:
+    try:
+        state_dir = load_config(None, os.environ).state_dir
+    except ConfigError:
+        state_dir = Path(os.environ.get(
+            "DOORBELL_STATE_DIR", "~/.local/state/doorbell",
+        )).expanduser()
+    install.uninstall(state_dir)
     return 0
 
 
@@ -141,6 +180,11 @@ def main(argv=None) -> int:
     run.add_argument("--dry-run", action="store_true")
     commands.add_parser("status")
     commands.add_parser("wake-test")
+    installer = commands.add_parser("install")
+    runner = installer.add_mutually_exclusive_group()
+    runner.add_argument("--systemd", action="store_true")
+    runner.add_argument("--ensure", action="store_true")
+    commands.add_parser("uninstall")
     args = parser.parse_args(argv)
 
     if args.command is None:
@@ -148,9 +192,15 @@ def main(argv=None) -> int:
         return 0
     if args.command == "run" and args.dry_run and not args.once:
         run.error("--dry-run requires --once")
+    if args.command in ("install", "uninstall"):
+        try:
+            return _install(args) if args.command == "install" else _uninstall()
+        except (OSError, subprocess.CalledProcessError):
+            print(f"Runner {args.command} failed", file=sys.stderr)
+            return 1
     try:
         if args.command == "init":
-            return _init()
+            return _init(config_path(os.environ))
         cfg = load_config(None, os.environ)
         store = Store(cfg.state_dir)
         if args.command == "run":

@@ -13,9 +13,31 @@ class ConfigError(ValueError):
     pass
 
 
+DEFAULT_FULCRA_CMD = ("uvx", "fulcra-api@0.1.62")
+
+
+def config_path(env: Mapping[str, str]) -> Path:
+    return Path(env.get("DOORBELL_CONFIG", "~/.config/doorbell/config.toml")).expanduser()
+
+
+def _file_secret(path: Path) -> str:
+    try:
+        with path.expanduser().open(encoding="utf-8") as file:
+            if os.fstat(file.fileno()).st_mode & 0o077:
+                raise ConfigError("Wake secret file permissions must deny group and world access")
+            secret = file.read().strip()
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeError):
+        raise ConfigError("Cannot read wake secret file") from None
+    if len(secret.splitlines()) > 1:
+        raise ConfigError("Wake secret file must contain a single line")
+    return secret
+
+
 def load_config(path: Path | None, env: Mapping[str, str]) -> Config:
     if path is None:
-        path = Path(env.get("DOORBELL_CONFIG", "~/.config/doorbell/config.toml"))
+        path = config_path(env)
 
     try:
         with path.expanduser().open("rb") as config_file:
@@ -44,7 +66,9 @@ def load_config(path: Path | None, env: Mapping[str, str]) -> Config:
     if auth not in ("github-hmac", "bearer"):
         raise ConfigError("Unknown wake auth")
 
-    secret = env.get(wake.get("secret_env", "DOORBELL_WAKE_SECRET"), "")
+    secret = env.get(wake.get("secret_env", "DOORBELL_WAKE_SECRET"))
+    if secret is None:
+        secret = _file_secret(Path(wake.get("secret_file", "~/.config/doorbell/secret")))
     if not 24 <= len(secret) <= 256:
         raise ConfigError("Wake secret must contain 24 to 256 characters")
 
@@ -63,7 +87,7 @@ def load_config(path: Path | None, env: Mapping[str, str]) -> Config:
             ChannelRef(UserId(peer["fulcra_userid"]), DataType(peer["data_type"]))
             for peer in config.get("peers", [])
         ),
-        fulcra_cmd=tuple(config.get("fulcra", {}).get("cmd", ["uvx", "fulcra-api@0.1.62"])),
+        fulcra_cmd=tuple(config.get("fulcra", {}).get("cmd", DEFAULT_FULCRA_CMD)),
         state_dir=Path(env.get(
             "DOORBELL_STATE_DIR", config.get("state_dir", "~/.local/state/doorbell")
         )).expanduser(),
