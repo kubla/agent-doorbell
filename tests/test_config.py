@@ -1,0 +1,104 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from agent_doorbell.config import ConfigError, load_config
+from agent_doorbell.model import ChannelRef, Secret
+
+
+class ConfigTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "config.toml"
+        self.contents = 'agent_names = ["agent"]\n[wake]\nurl = "https://wake.example"\n'
+        self.secret = "x" * 24
+        self.env = {"DOORBELL_WAKE_SECRET": self.secret}
+        self.write_config()
+
+    def write_config(self):
+        self.path.write_text(self.contents, encoding="utf-8")
+        self.path.chmod(0o600)
+
+    def assert_config_error(self, message):
+        with self.assertRaisesRegex(ConfigError, message) as error:
+            load_config(self.path, self.env)
+        self.assertNotIn(self.secret, str(error.exception))
+
+    def test_secret_redaction(self):
+        secret = Secret(self.secret)
+        self.assertEqual(repr(secret), "<redacted>")
+        self.assertEqual(str(secret), "<redacted>")
+        self.assertTrue(secret.reveal() == self.secret)
+
+    def test_defaults(self):
+        config = load_config(self.path, self.env)
+        self.assertEqual(config.wake_url, "https://wake.example")
+        self.assertEqual(config.auth, "github-hmac")
+        self.assertEqual(config.agent_names, ("agent",))
+        self.assertEqual(config.pins, frozenset())
+        self.assertEqual(config.fulcra_cmd, ("uvx", "fulcra-api@0.1.62"))
+        self.assertEqual(config.state_dir, Path("~/.local/state/doorbell").expanduser())
+        self.assertTrue(config.secret.reveal() == self.secret)
+        self.assertNotIn(self.secret, repr(config))
+
+    def test_config_values_and_overrides(self):
+        peer = "00000000-0000-4000-8000-000000000101"
+        data_type = "Event/00000000-0000-4000-8000-000000000001"
+        self.contents = f'''
+agent_names = ["agent", "second"]
+state_dir = "configured-state"
+peers = [{{fulcra_userid = "{peer}", data_type = "{data_type}"}}]
+[wake]
+url = "https://wake.example"
+auth = "bearer"
+secret_env = "CUSTOM_SECRET"
+[fulcra]
+cmd = ["fake-fulcra", "--fixture"]
+'''
+        self.write_config()
+        config = load_config(None, {
+            "DOORBELL_CONFIG": str(self.path),
+            "DOORBELL_WAKE_URL": "https://override.example",
+            "DOORBELL_STATE_DIR": "override-state",
+            "CUSTOM_SECRET": self.secret,
+        })
+        self.assertEqual(config.wake_url, "https://override.example")
+        self.assertEqual(config.state_dir, Path("override-state"))
+        self.assertEqual(config.auth, "bearer")
+        self.assertEqual(config.agent_names, ("agent", "second"))
+        self.assertEqual(config.pins, frozenset({ChannelRef(peer, data_type)}))
+        self.assertEqual(config.fulcra_cmd, ("fake-fulcra", "--fixture"))
+        self.assertTrue(config.secret.reveal() == self.secret)
+
+    def test_loose_file_permissions(self):
+        for mode in (0o640, 0o604):
+            with self.subTest(mode=mode):
+                self.path.chmod(mode)
+                self.assert_config_error("permissions")
+
+    def test_http_url_requires_testing(self):
+        self.env["DOORBELL_WAKE_URL"] = "http://wake.example"
+        self.assert_config_error("HTTPS")
+        self.env["DOORBELL_TESTING"] = "1"
+        self.assertEqual(load_config(self.path, self.env).wake_url, "http://wake.example")
+
+    def test_invalid_secret_length(self):
+        for length in (0, 23, 257):
+            with self.subTest(length=length):
+                self.env["DOORBELL_WAKE_SECRET"] = "x" * length
+                self.assert_config_error("24 to 256")
+
+    def test_missing_secret(self):
+        self.env.clear()
+        self.assert_config_error("24 to 256")
+
+    def test_unknown_auth(self):
+        self.contents += 'auth = "unknown"\n'
+        self.write_config()
+        self.assert_config_error("auth")
+
+    def test_empty_agent_names(self):
+        self.contents = self.contents.replace('["agent"]', '[]')
+        self.write_config()
+        self.assert_config_error("agent_names")
