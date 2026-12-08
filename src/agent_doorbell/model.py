@@ -73,7 +73,7 @@ class ChannelState:
     grant_id: GrantId
     datashare_id: str
     peer_name: str
-    our_channel: DataType | None
+    our_channels: tuple[DataType, ...]
     has_webhook: bool
 
 

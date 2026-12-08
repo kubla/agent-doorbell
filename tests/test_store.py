@@ -40,9 +40,9 @@ class StoreTests(unittest.TestCase):
             NOW,
             NOW - timedelta(minutes=1),
             {
-                first: ChannelState(Status.WANTS_TO_CONNECT, "g1", "d1", "Peer", None, False),
-                second: ChannelState(Status.CONNECTED, "g2", "d2", "Peer", "Event/ours", True),
-                third: ChannelState(Status.ENDED, "g3", "d3", "Other", None, False),
+                first: ChannelState(Status.WANTS_TO_CONNECT, "g1", "d1", "Peer", (), False),
+                second: ChannelState(Status.CONNECTED, "g2", "d2", "Peer", ("Event/a", "Event/b"), True),
+                third: ChannelState(Status.ENDED, "g3", "d3", "Other", (), False),
             },
             (
                 ConnectionRequest("g1", "d1", first, "Peer"),
@@ -60,6 +60,7 @@ class StoreTests(unittest.TestCase):
         raw = json.loads(self.store.state_path.read_text(encoding="utf-8"))
         self.assertEqual(raw["v"], 1)
         self.assertEqual(raw["channels"]["peer-1|Event/second"]["status"], "connected")
+        self.assertEqual(raw["channels"]["peer-1|Event/second"]["our_channels"], ["Event/a", "Event/b"])
         self.assertEqual(raw["pending"][0], {
             "type": "connection_request", "grant_id": "g1", "datashare_id": "d1",
             "owner": "peer-1", "data_type": "Event/first", "peer_name": "Peer",

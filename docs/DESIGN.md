@@ -43,7 +43,7 @@ class Status(StrEnum): WANTS_TO_CONNECT; CONNECTED; ENDED
 @dataclass(frozen=True) class Record: id: RecordId; start_time: datetime; kind: Kind | None; recipients: tuple[str, ...] | None
 @dataclass(frozen=True) class WebhookSub: id: WebhookId; url: str; owned_channel: ChannelRef | None   # None = foreign, parsed once
 
-@dataclass(frozen=True) class ChannelState: status: Status; grant_id: GrantId; datashare_id: str; peer_name: str; our_channel: DataType | None; has_webhook: bool
+@dataclass(frozen=True) class ChannelState: status: Status; grant_id: GrantId; datashare_id: str; peer_name: str; our_channels: tuple[DataType, ...]; has_webhook: bool
 
 # wake items: closed union, each knows its dedupe key
 @dataclass(frozen=True) class ConnectionRequest: grant_id; datashare_id; ref: ChannelRef; peer_name: str   # key "request:<grant_id>"
@@ -93,7 +93,7 @@ def run_cycle(deps: Deps, now: datetime, *, dry_run=False) -> CycleReport
 3. **poll (always):** `list_incoming`, `list_outgoing`. any `Failed` → log kind, skip steps 4–6 (B6 rule), go to 7.
    `nxt = derive_channels(...)`; `items = poll_items(...)`; for each newly `connected` channel without webhook → `WebhookCreate` (a failure leaves `has_webhook=False`; hourly reconcile retries).
 4. **reconcile** if `now - last_reconcile >= 3600` or first: `webhook_list` → `webhooks_to_create` → creates.
-5. **sweep** if `now - sweep_cursor >= 900` and not first: `data_updates(sweep_window)` → `channels_to_read` → `get_records` each → `new_messages`; if any, `get_records(our_channel)` same window → `drop_answered`. cursor advances **only if every call succeeded**.
+5. **sweep** if `now - sweep_cursor >= 900` and not first: `data_updates(sweep_window)` → `channels_to_read` → `get_records` each → `new_messages`; if any, `get_own_records` for each channel in `our_channels` over the same window → `drop_answered` with the combined records. cursor advances **only if every call succeeded**.
 6. **wake:** `state = add_pending(state, items)`; if `pending` and not first-run: `send`; `2xx` → `mark_delivered`.
    first run: `state = baselined(...)` with no items added; cursor = now (B7). state saved only if the cycle's mandatory calls all succeeded, so a failed first cycle is still a first run.
 7. `store.save(state)` (skipped in dry-run), `heartbeat(ok=bool)` (always, so a failing-but-alive daemon is distinguishable from a dead one).

@@ -110,13 +110,13 @@ class Store:
             channels = {}
             for key, channel in _require(raw["channels"], dict).items():
                 owner, data_type = key.split("|")
-                our_channel = channel["our_channel"]
+                our_channels = _require(channel["our_channels"], list)
                 channels[ChannelRef(UserId(owner), DataType(data_type))] = ChannelState(
                     Status(channel["status"]),
                     GrantId(_require(channel["grant_id"], str)),
                     _require(channel["datashare_id"], str),
                     _require(channel["peer_name"], str),
-                    None if our_channel is None else DataType(_require(our_channel, str)),
+                    tuple(DataType(_require(value, str)) for value in our_channels),
                     _require(channel["has_webhook"], bool),
                 )
             return State(

@@ -40,17 +40,16 @@ def derive_channels(
 ) -> dict[ChannelRef, ChannelState]:
     channels = {}
     for cand in cands:
-        our_channel = min(
-            (share.data_type for share in outgoing if cand.ref.owner in share.allowed),
-            default=None,
-        )
+        our_channels = tuple(sorted(
+            share.data_type for share in outgoing if cand.ref.owner in share.allowed
+        ))
         prior = prev.get(cand.ref)
         channels[cand.ref] = ChannelState(
-            status=Status.CONNECTED if our_channel else Status.WANTS_TO_CONNECT,
+            status=Status.CONNECTED if our_channels else Status.WANTS_TO_CONNECT,
             grant_id=cand.grant_id,
             datashare_id=cand.datashare_id,
             peer_name=cand.peer_name,
-            our_channel=our_channel,
+            our_channels=our_channels,
             has_webhook=prior is not None and prior.grant_id == cand.grant_id and prior.has_webhook,
         )
     for ref, prior in prev.items():

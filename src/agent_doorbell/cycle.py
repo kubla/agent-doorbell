@@ -6,7 +6,7 @@ from typing import Literal
 
 from . import core, wake
 from .fulcra import DataUpdates, Fulcra, GetRecords, ListIncoming, ListOutgoing, UserInfo
-from .model import ChannelRef, ChannelState, Config, Failed, Ok, Result, WakeItem
+from .model import ChannelRef, ChannelState, Config, Failed, Ok, OwnRecord, Result, WakeItem
 from .store import Store
 
 POLL_S = 60
@@ -51,13 +51,15 @@ def _sweep(
             deps.log("sweep_failed", call=GetRecords.__name__, kind=records.kind)
             return (), cursor
         messages = core.new_messages(ref, records.value, deps.cfg.agent_names)
-        our_channel = channels[ref].our_channel
-        if messages and our_channel:
-            own = deps.fulcra.get_own_records(our_channel, start, end)
-            if isinstance(own, Failed):
-                deps.log("sweep_failed", call=GetRecords.__name__, kind=own.kind)
-                return (), cursor
-            messages = core.drop_answered(messages, own.value)
+        if messages:
+            own_records: list[OwnRecord] = []
+            for our_channel in channels[ref].our_channels:
+                own = deps.fulcra.get_own_records(our_channel, start, end)
+                if isinstance(own, Failed):
+                    deps.log("sweep_failed", call=GetRecords.__name__, kind=own.kind)
+                    return (), cursor
+                own_records.extend(own.value)
+            messages = core.drop_answered(messages, own_records)
         items.extend(messages)
     return tuple(items), now
 

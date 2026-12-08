@@ -165,16 +165,24 @@ class CycleTests(unittest.TestCase):
         }}))
         return cursor
 
-    def test_sweep_checks_own_channel_for_answers(self):
+    def test_sweep_checks_both_own_channels_for_answers(self):
         receiver = self.receiver()
         deps = self.deps(receiver.url)
+        outgoing = self.scenario / "outgoing.jsonl"
+        with outgoing.open("a") as file:
+            file.write(json.dumps({
+                "fulcra_data_types": [event(21)],
+                "permissions": [{"allowed_fulcra_userid": "peer-1"}],
+            }) + "\n")
         self.prepare_sweep(deps)
         self.records(event(1),
                      {"id": "unanswered", "kind": "message", "recipients": ["me"]},
-                     {"id": "answered", "kind": "reply", "recipients": ["all"]},
+                     {"id": "acked", "kind": "reply", "recipients": ["all"]},
+                     {"id": "answered", "kind": "message"},
                      {"id": "ack", "kind": "ack"},
                      {"id": "other", "kind": "message", "recipients": ["other"]})
-        self.records(event(11), {"id": "our-ack", "kind": "ack", "in_reply_to": "answered"})
+        self.records(event(11), {"id": "our-ack", "kind": "ack", "in_reply_to": "acked"})
+        self.records(event(21), {"id": "our-reply", "kind": "reply", "in_reply_to": "answered"})
         call_count = len(self.calls())
 
         self.run_checked_cycle(deps, NOW)
@@ -188,6 +196,7 @@ class CycleTests(unittest.TestCase):
             ["data-updates", *window, "--include-shared"],
             ["get-records", event(1), *window, "--user-id", "peer-1"],
             ["get-records", event(11), *window],
+            ["get-records", event(21), *window],
         ])
         self.assertEqual(self.store.load().sweep_cursor, NOW)
 

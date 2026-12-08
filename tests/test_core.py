@@ -76,9 +76,10 @@ class CoreTests(unittest.TestCase):
 
     def test_outgoing_selection_and_webhook_carryover(self):
         later = replace(OUTGOING, data_type=DataType("Event/z"))
-        outgoing = (later, OUTGOING)
+        unrelated = OutgoingShare(DataType("Event/other"), frozenset({OTHER.owner}))
+        outgoing = (later, unrelated, OUTGOING)
         channels = core.derive_channels({}, (SHARE,), outgoing)
-        self.assertEqual(channels[PEER].our_channel, OUTGOING.data_type)
+        self.assertEqual(channels[PEER].our_channels, (OUTGOING.data_type, later.data_type))
         subscribed = core.set_webhook(channels, (PEER,), True)
         self.assertFalse(channels[PEER].has_webhook)
         self.assertEqual(core.needs_webhook(subscribed), ())
