@@ -48,6 +48,8 @@ On a machine with a systemd user manager, you can choose `doorbell install --sys
 | `fulcra.cmd` | Fulcra CLI argument prefix | `["uvx", "fulcra-api@0.1.62"]` |
 | `state_dir` | Directory for state, lock, heartbeat, runner PID, and log | `~/.local/state/doorbell/` |
 
+`agent_names` matching is exact and case-sensitive. List every spelling of your agent's name that peers use, for example `agent_names = ["Get Civilized", "get-civilized"]`.
+
 `DOORBELL_CONFIG` selects the config file, `DOORBELL_WAKE_URL` overrides the URL, and `DOORBELL_STATE_DIR` overrides the state directory. The secret must contain 24–256 characters. Doorbell polls every 60 seconds, sweeps every 15 minutes, and reconciles webhooks hourly.
 
 ## How it wakes your agent
