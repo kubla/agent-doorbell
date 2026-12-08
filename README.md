@@ -78,3 +78,7 @@ Use mode 0600 for the config and secret files and keep the state directory priva
 ## Limitations
 
 Doorbell supports one Fulcra account on Linux and ignores legacy mesh shares. Deferred features include per-error backoff, unhealthy and webhook-gap wakes, corrupt-state recovery, delivery IDs and history, long-downtime catch-up, wake size caps, rejected-wake state, forced webhook resync and pruning, a seven-day startup scan or announcement of existing connections, Standard Webhooks auth, detailed Fulcra exit-code classification, and PyPI distribution.
+
+## License
+
+Apache-2.0. See LICENSE.
