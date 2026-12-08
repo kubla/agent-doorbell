@@ -168,7 +168,7 @@ class Store:
     @contextmanager
     def lock(self) -> Iterator[bool]:
         self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with self.lock_path.open("a") as file:
+        with os.fdopen(os.open(self.lock_path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as file:
             try:
                 fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
