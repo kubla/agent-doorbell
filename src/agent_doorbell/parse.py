@@ -140,3 +140,10 @@ def parse_webhooks(stdout: str, wake_url: str) -> tuple[WebhookSub, ...]:
 
 def parse_user_info(stdout: str) -> UserId:
     return UserId(_object(stdout)["userid"])
+
+
+def parse_webhook_id(stdout: str) -> WebhookId:
+    webhook_id = _object(stdout)["id"]
+    if not isinstance(webhook_id, str):
+        raise TypeError("Expected a webhook ID string")
+    return WebhookId(webhook_id)
