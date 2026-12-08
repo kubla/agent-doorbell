@@ -1,0 +1,299 @@
+import hmac
+import json
+import os
+import subprocess
+import sys
+import unittest
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from agent_doorbell.cycle import Deps, run_cycle
+from agent_doorbell.fulcra import Fulcra
+from agent_doorbell.model import ChannelRef, Config, Secret, Status
+from agent_doorbell.store import Store
+from tests.fakes.receiver import Receiver
+
+ROOT = Path(__file__).resolve().parents[1]
+FAKE = Path(__file__).with_name("fakes") / "fake_fulcra.py"
+NOW = datetime(2026, 12, 8, 14, tzinfo=UTC)
+CANARY = "0123456789abcdef0123456789abcdef"
+
+
+def event(number):
+    return f"Event/00000000-0000-4000-8000-{number:012d}"
+
+
+class CycleTests(unittest.TestCase):
+    def setUp(self):
+        self.scenario = Path(self.enterContext(TemporaryDirectory(dir=ROOT)))
+        self.store = Store(self.scenario / "state")
+        self.logs = []
+        self.enterContext(patch.dict(os.environ, {
+            "FAKE_FULCRA_DIR": str(self.scenario),
+            "DOORBELL_TESTING": "1",
+            "no_proxy": "127.0.0.1",
+        }))
+        self.addCleanup(self.check_canary)
+        self.jsonl("outgoing.jsonl", *(
+            {"fulcra_data_types": [event(10 + n)], "permissions": [
+                {"allowed_fulcra_userid": f"peer-{n}"},
+            ]}
+            for n in (1, 2, 3)
+        ))
+        self.incoming(1, 2, 3, 4)
+
+    def deps(self, url, *, read_only=False):
+        cfg = Config(url, "github-hmac", Secret(CANARY), ("me",), frozenset(),
+                     (sys.executable, str(FAKE)), self.store.state_dir)
+        return Deps(
+            Fulcra(cfg.fulcra_cmd, read_only=read_only), cfg, self.store,
+            log=lambda event, **fields: self.logs.append((event, fields)), version="0.1.0",
+        )
+
+    def receiver(self, statuses=(200,)):
+        receiver = self.enterContext(Receiver(statuses))
+        self.addCleanup(self.check_requests, receiver)
+        return receiver
+
+    def check_requests(self, receiver):
+        for headers, body in receiver.requests:
+            self.assertTrue(CANARY.encode() not in body, "Canary leaked to wake body")
+            for name, value in headers.items():
+                if name.lower() != "x-hub-signature-256":
+                    self.assertTrue(CANARY not in name and CANARY not in value,
+                                    "Canary leaked to wake headers")
+
+    def check_canary(self):
+        for path in (self.store.state_path, self.store.heartbeat_path):
+            if path.exists():
+                self.assertTrue(CANARY not in path.read_text(), f"Canary leaked to {path.name}")
+        self.assertTrue(CANARY not in repr(self.logs), "Canary leaked to cycle logs")
+
+    def jsonl(self, name, *rows):
+        path = self.scenario / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    def incoming(self, *numbers):
+        self.jsonl("incoming.jsonl", *(
+            {
+                "grant_type": "user", "grant_id": f"grant-{n}", "datashare_id": f"share-{n}",
+                "datashare_name": "connect-our-agents invitation",
+                "sharing_fulcra_userid": f"peer-{n}", "sharing_fulcra_user_name": f"Peer {n}",
+                "fulcra_data_types": [event(n)],
+            }
+            for n in numbers
+        ))
+
+    def records(self, channel, *rows):
+        self.jsonl(f"records/{channel.replace('/', '_')}.jsonl", *(
+            {"start_time": "2026-12-08T13:45:00Z", **row} for row in rows
+        ))
+
+    def calls(self):
+        path = self.scenario / "calls.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def baseline(self, deps):
+        return self.run_checked_cycle(deps, NOW)
+
+    def run_checked_cycle(self, deps, now, *, dry_run=False):
+        report = run_cycle(deps, now, dry_run=dry_run)
+        self.assertTrue(CANARY not in repr(report), "Canary leaked to CycleReport")
+        return report
+
+    def test_silent_baseline(self):
+        receiver = self.receiver()
+        self.records(event(1), {"id": "old", "kind": "message"})
+        result = self.baseline(self.deps(receiver.url))
+
+        self.assertEqual(result.outcome, "ok")
+        self.assertEqual(receiver.requests, [])
+        self.assertEqual(len([call for call in self.calls() if call[:2] == ["webhook", "create"]]), 3)
+        self.assertTrue(any(
+            CANARY in call for call in self.calls() if call[:2] == ["webhook", "create"]
+        ), "Canary missing from fake CLI webhook create argv")
+        self.assertFalse(any(call[0] in ("get-records", "data-updates") for call in self.calls()))
+        state = self.store.load()
+        self.assertTrue(state.baselined)
+        self.assertEqual(state.sweep_cursor, NOW)
+        self.assertEqual(state.last_reconcile, NOW)
+        self.assertEqual(state.pending, ())
+        self.assertEqual(
+            [state.channels[ChannelRef(f"peer-{n}", event(n))].status for n in range(1, 5)],
+            [Status.CONNECTED] * 3 + [Status.WANTS_TO_CONNECT],
+        )
+
+    def test_new_request_wakes_once_with_signature(self):
+        receiver = self.receiver()
+        deps = self.deps(receiver.url)
+        self.baseline(deps)
+        self.incoming(1, 2, 3, 4, 5)
+        result = self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
+        self.assertEqual(result.wake_status, 200)
+        [(headers, body)] = receiver.requests
+        [item] = json.loads(body)["items"]
+        self.assertEqual((item["type"], item["grant_id"]), ("connection_request", "grant-5"))
+        signature = hmac.new(CANARY.encode(), body, "sha256").hexdigest()
+        self.assertTrue(hmac.compare_digest(headers["X-Hub-Signature-256"], f"sha256={signature}"))
+
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=2))
+        self.assertEqual(len(receiver.requests), 1)
+        self.assertEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
+
+    def test_disappearing_share_wakes_once(self):
+        receiver = self.receiver()
+        deps = self.deps(receiver.url)
+        self.baseline(deps)
+        self.incoming(2, 3, 4)
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=2))
+        [(_, body)] = receiver.requests
+        [item] = json.loads(body)["items"]
+        self.assertEqual((item["type"], item["grant_id"]), ("connection_ended", "grant-1"))
+
+    def prepare_sweep(self, deps):
+        cursor = NOW - timedelta(minutes=20)
+        self.run_checked_cycle(deps, cursor)
+        (self.scenario / "data_updates.json").write_text(json.dumps({"shared": {
+            "peer-1": {"data_types": {event(1): 4, event(99): 1, "FileChange": 1}},
+            "peer-4": {"data_types": {event(4): 1}},
+        }}))
+        return cursor
+
+    def test_sweep_checks_own_channel_for_answers(self):
+        receiver = self.receiver()
+        deps = self.deps(receiver.url)
+        self.prepare_sweep(deps)
+        self.records(event(1),
+                     {"id": "unanswered", "kind": "message", "recipients": ["me"]},
+                     {"id": "answered", "kind": "reply", "recipients": ["all"]},
+                     {"id": "ack", "kind": "ack"},
+                     {"id": "other", "kind": "message", "recipients": ["other"]})
+        self.records(event(11), {"id": "our-ack", "kind": "ack", "in_reply_to": "answered"})
+        call_count = len(self.calls())
+
+        self.run_checked_cycle(deps, NOW)
+
+        [(_, body)] = receiver.requests
+        [item] = json.loads(body)["items"]
+        self.assertEqual((item["type"], item["record_id"]), ("message", "unanswered"))
+        window = ["2026-12-08T13:10:00Z", "2026-12-08T14:00:00Z"]
+        self.assertEqual(self.calls()[call_count:], [
+            ["share", "list-incoming"], ["share", "list-outgoing"],
+            ["data-updates", *window, "--include-shared"],
+            ["get-records", event(1), *window, "--user-id", "peer-1"],
+            ["get-records", event(11), *window],
+        ])
+        self.assertEqual(self.store.load().sweep_cursor, NOW)
+
+    def test_sweep_with_no_messages_skips_own_channel(self):
+        deps = self.deps("http://127.0.0.1:1/wake")
+        self.prepare_sweep(deps)
+        self.records(event(1), {"id": "ack", "kind": "ack"})
+
+        result = self.run_checked_cycle(deps, NOW)
+
+        self.assertIsNone(result.wake_status)
+        self.assertEqual([call[1] for call in self.calls() if call[0] == "get-records"], [event(1)])
+        self.assertEqual(self.store.load().sweep_cursor, NOW)
+
+    def test_sweep_failure_leaves_cursor_and_discards_messages(self):
+        receiver = self.receiver()
+        deps = self.deps(receiver.url)
+        cursor = self.prepare_sweep(deps)
+        self.records(event(1), {"id": "message", "kind": "message"})
+        (self.scenario / "fail_on").write_text(f"get-records {event(11)}\n")
+        result = self.run_checked_cycle(deps, NOW)
+
+        self.assertEqual(result.outcome, "ok")
+        self.assertEqual(self.store.load().sweep_cursor, cursor)
+        self.assertEqual(self.store.load().pending, ())
+        self.assertEqual(receiver.requests, [])
+        self.assertIn(("sweep_failed", {"call": "GetRecords", "kind": "exit"}), self.logs)
+
+    def test_pending_survives_500_then_delivers(self):
+        receiver = self.receiver((500, 200))
+        deps = self.deps(receiver.url)
+        self.baseline(deps)
+        self.incoming(1, 2, 3, 4, 5)
+
+        first = self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
+        self.assertEqual(first.wake_status, 500)
+        self.assertEqual([item.key for item in self.store.load().pending], ["request:grant-5"])
+        second = self.run_checked_cycle(deps, NOW + timedelta(minutes=2))
+        self.assertEqual(second.wake_status, 200)
+        self.assertEqual(self.store.load().pending, ())
+        self.assertIn("request:grant-5", self.store.load().seen)
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=3))
+        self.assertEqual(len(receiver.requests), 2)
+        self.assertEqual(
+            json.loads(receiver.requests[0][1])["items"], json.loads(receiver.requests[1][1])["items"]
+        )
+
+    def test_poll_failure_preserves_state_and_writes_failed_heartbeat(self):
+        receiver = self.receiver()
+        deps = self.deps(receiver.url)
+        self.baseline(deps)
+        before = self.store.state_path.read_bytes()
+        (self.scenario / "fail_on").write_text("share list-incoming\n")
+        result = self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
+
+        self.assertEqual(result.outcome, "failed")
+        self.assertEqual(self.store.state_path.read_bytes(), before)
+        self.assertEqual(self.store.heartbeat_path.read_text(), "2026-12-08T14:01:00Z failed\n")
+        self.assertEqual(receiver.requests, [])
+        self.assertIn(("poll_failed", {"call": "ListIncoming", "kind": "exit"}), self.logs)
+
+    def test_lock_held_by_another_process(self):
+        script = """
+import sys
+from pathlib import Path
+from agent_doorbell.store import Store
+
+with Store(Path(sys.argv[1])).lock() as acquired:
+    print(acquired, flush=True)
+    sys.stdin.read()
+"""
+        with subprocess.Popen(
+            [sys.executable, "-c", script, str(self.store.state_dir)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        ) as child:
+            try:
+                self.assertEqual(child.stdout.readline(), "True\n")
+                result = self.baseline(self.deps("http://127.0.0.1:1/wake"))
+                self.assertEqual(result.outcome, "skipped_locked")
+                self.assertEqual(self.calls(), [])
+                self.assertEqual(self.logs, [("skip_locked", {})])
+            finally:
+                child.stdin.close()
+                child.wait(timeout=5)
+
+    def test_dry_run_previews_creates_and_wake(self):
+        receiver = self.receiver()
+        self.baseline(self.deps(receiver.url))
+        state = self.store.load()
+        missing = ChannelRef("peer-1", event(1))
+        channels = dict(state.channels)
+        channels[missing] = replace(channels[missing], has_webhook=False)
+        self.store.save(replace(state, channels=channels))
+        before = self.store.state_path.stat().st_mtime_ns
+        heartbeat = self.store.heartbeat_path.stat().st_mtime_ns
+        call_count = len(self.calls())
+        self.incoming(1, 2, 3, 4, 5)
+
+        result = self.run_checked_cycle(self.deps(receiver.url, read_only=True), NOW + timedelta(minutes=1), dry_run=True)
+
+        self.assertEqual(result.outcome, "ok")
+        self.assertEqual(result.planned_creates, (missing,))
+        [item] = json.loads(result.wake_body)["items"]
+        self.assertEqual(item["type"], "connection_request")
+        self.assertEqual(self.store.state_path.stat().st_mtime_ns, before)
+        self.assertEqual(self.store.heartbeat_path.stat().st_mtime_ns, heartbeat)
+        self.assertEqual(receiver.requests, [])
+        self.assertFalse(any(call[:2] == ["webhook", "create"] for call in self.calls()[call_count:]))
