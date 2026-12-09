@@ -58,7 +58,7 @@ WakeItem = ConnectionRequest | ConnectionEnded | NewMessage
 class Secret:  # repr/str -> "<redacted>"; .reveal() only inside wake.py and fulcra.py
 @dataclass(frozen=True) class Config: wake_url: str; auth: Literal["github-hmac","bearer"]; secret: Secret; agent_names: tuple[str,...]; pins: frozenset[ChannelRef]; fulcra_cmd: tuple[str,...]; state_dir: Path
 
-Result = Ok[T] | Failed        # Failed(kind: "timeout"|"exit"|"parse"|"missing", detail: str<=200, no stdout/argv)
+Result = Ok[T] | Failed        # Failed(kind: "timeout"|"exit"|"parse"|"missing", detail: str, stderr: str="")
 ```
 illegal states removed: no status other than the three, no item without its key, no channel without an owner. "waiting" (outgoing-only) is not modelled: SPEC doesn't act on it.
 
@@ -69,7 +69,6 @@ def derive_channels(prev: Mapping[ChannelRef, ChannelState], cands, outgoing: Se
 def poll_items(prev, nxt) -> tuple[WakeItem, ...]                    # B5 new wants_to_connect, B6 vanished -> ended
 def webhooks_to_create(channels, subs: Sequence[WebhookSub], wake_url) -> tuple[ChannelRef, ...]   # B8, B10: connected and no owned sub
 def sweep_window(cursor: datetime, now: datetime) -> tuple[datetime, datetime]   # (cursor - 30min, now)
-def channels_to_read(updates: DataUpdates, channels) -> tuple[ChannelRef, ...]   # B13: only keys equal to connected channels
 def new_messages(ref, records, names: tuple[str,...]) -> tuple[NewMessage, ...]  # kind in {message,reply}; recipients None or hits names/"all"
 def drop_answered(msgs, own: Sequence[OwnRecord]) -> tuple[NewMessage, ...]  # Q4(b): drop ids that appear as in_reply_to on our channel
 def add_pending(state, items, now) -> State          # drop items whose key is in pending or seen (B14)
@@ -78,8 +77,8 @@ def mark_delivered(state, now) -> State              # pending -> seen, prune se
 no clock, no io, no logging in this file. `grep -E "import (os|subprocess|urllib|time)" core.py` is empty (a test).
 
 ## 5. effectful shell
-- **proc.run_group(argv, timeout_s, env) -> ProcResult**: `Popen(start_new_session=True)`; on timeout `killpg(SIGTERM)`, 5s, `killpg(SIGKILL)`, `wait()`. returns `(returncode, stdout, stderr_tail, timed_out)`. (B17)
-- **fulcra.py: the allowlist.** a closed union `FulcraCall = ListIncoming | ListOutgoing | DataUpdates(start,end) | GetRecords(ref,start,end) | WebhookList | WebhookCreate(ref,url,secret) | UserInfo`. one `match` in `_argv(call)` is the only place argv is built; `Fulcra.run(call)` is the only caller of `proc.run_group`; typed wrappers (`list_incoming() -> Result[tuple[IncomingShare,...]]` etc.) parse via `parse.py`. there is no method that takes a raw string. `Fulcra(read_only=True)` raises `WriteForbidden` on `WebhookCreate` (dry-run). enforcement tests: (1) fake cli logs every argv, test asserts each is in the allowlist; (2) `test_proc_imported_only_by_fulcra`; (3) source scan: argv tokens in `fulcra.py` ⊆ allowlist.
+- `proc.run_group(argv, timeout_s, grace_s=5.0, env=None)` captures stdout and stderr separately and returns `ProcResult(returncode, stdout, stderr, timed_out)`. on timeout it sends SIGTERM to the process group, waits up to the grace period, sends SIGKILL and drains both pipes (B17). on non-zero exit, `Fulcra.run` puts the scrubbed stderr tail in `Failed.stderr` (SPEC §8).
+- **fulcra.py: the allowlist.** a closed union `FulcraCall = ListIncoming | ListOutgoing | GetRecords(data_type,start,end,user_id) | WebhookList | WebhookCreate(ref,url,secret) | UserInfo`. one `match` in `_argv(call)` is the only place argv is built; `Fulcra.run(call)` is the only caller of `proc.run_group`; typed wrappers (`list_incoming() -> Result[tuple[IncomingShare,...]]` etc.) parse via `parse.py`. there is no method that takes a raw string. `Fulcra(read_only=True)` raises `WriteForbidden` on `WebhookCreate` (dry-run). enforcement tests: (1) fake cli logs every argv, test asserts each is in the allowlist; (2) `test_proc_imported_only_by_fulcra`; (3) source scan: argv tokens in `fulcra.py` ⊆ allowlist.
 - **wake.build_body(items, cfg, now) -> bytes**, **wake.headers(cfg, raw_body) -> dict**: `github-hmac` → `X-Hub-Signature-256: sha256=<hex>`; `bearer` → `Authorization`. both pure, tested against known vectors. **wake.send(url, body, headers, timeout=20) -> Result[int]**: `urllib`, https required (http only if `DOORBELL_TESTING=1`), redirects disabled via a no-redirect handler.
 - **store.py**: `load() -> State | None` (None = first run; unreadable file → raise with a clear message), `save(state)` = write tmp in same dir, fsync, `os.replace`, mode 0600. `Lock`: context manager over `flock(LOCK_EX|LOCK_NB)`, yields False if held. `heartbeat(path, ok)`: atomic one-line write.
 
@@ -93,7 +92,7 @@ def run_cycle(deps: Deps, now: datetime, *, dry_run=False) -> CycleReport
 3. **poll (always):** `list_incoming`, `list_outgoing`. any `Failed` → log kind, skip steps 4–6 (B6 rule), go to 7.
    `nxt = derive_channels(...)` uses config pins and previously connected refs to identify established candidates by owner and exact `Event/<uuid>`. A candidate with a readable outgoing Event share connects if it is established, its owner has no established candidate, or the owner can read an outgoing Event UUID absent from the candidate's snapshot. Capture the snapshot from the current outgoing shares when a candidate first appears, reappears after ending, or has an unknown snapshot in legacy state. The optional snapshot lives in schema v1, where a missing or null value means unknown. For an already connected owner, `poll_items` reports the new channel as a request and emits no wake when it connects. An exact pin also allows the channel to connect using an existing outbox. Each newly connected channel without a webhook gets a `WebhookCreate` attempt. A failure leaves `has_webhook=False` and hourly reconciliation retries.
 4. **reconcile** if `now - last_reconcile >= 3600` or first: `webhook_list` → `webhooks_to_create` → creates.
-5. **sweep** if `now - sweep_cursor >= timedelta(seconds=cfg.sweep_interval_s)` (default 60s) and not first: `data_updates(sweep_window)` → `channels_to_read` → `get_records` each → `new_messages`; if any, `get_own_records` for each channel in `our_channels` over the same window → `drop_answered` with the combined records. cursor advances **only if every call succeeded**.
+5. **sweep** after baseline when `now - sweep_cursor >= timedelta(seconds=cfg.sweep_interval_s)` (default 60s). call `get_records` once per connected channel over `sweep_window(cursor, now)`. if `new_messages` finds a match, call `get_own_records` for each outgoing channel shared with that peer over the same window, then `drop_answered`. a failed peer or own read logs `sweep_failed` and skips that incoming channel. pass items from other channels to the wake step. keep the cursor on any read failure. on full success set it to now and log `sweep_ok` with the connected channel count, peer record count and elapsed milliseconds.
 6. **wake:** `state = add_pending(state, items)`; if `pending` and not first-run: `send`; `2xx` → `mark_delivered`.
    first run: `state = baselined(...)` with no items added; cursor = now (B7). state saved only if the cycle's mandatory calls all succeeded, so a failed first cycle is still a first run.
 7. `store.save(state)` (skipped in dry-run), `heartbeat(ok=bool)` (always, so a failing-but-alive daemon is distinguishable from a dead one).
@@ -117,7 +116,7 @@ fakes: `fakes/fake_fulcra.py` is a script run as `fulcra.cmd`; behavior comes fr
 ## 8. step plan (each = one Codex call; done only when `python -m unittest` is green and `git diff` reviewed)
 local git repo under `/workspace/agent-doorbell`; no GitHub repo until Michael says so.
 1. **scaffold**: pyproject, src layout, empty modules, `doorbell --version`, one passing test. *done:* `python -m unittest` ok; `doorbell --version` prints.
-2. **model + parse + config**: §3 types; parse incoming/outgoing/data-updates/webhook-list/get-records; config loader with perm check; `Secret`. *done:* fixtures for the 32-grant shape → 5 candidates (T1); `repr(Secret)` redacted.
+2. **model + parse + config**: §3 types; parse incoming/outgoing/webhook-list/get-records; config loader with perm check; `Secret`. *done:* fixtures for the 32-grant shape → 5 candidates (T1); `repr(Secret)` redacted.
 3. **core**: §4 functions incl. `drop_answered`. *done:* T2, T4 (plan), T5 (incl. answered-on-our-channel → no item), and the no-io import test.
 4. **wake**: body, headers, send, no-redirect, https rule. *done:* HMAC vectors (compare against `hmac` stdlib in the test and a hardcoded known vector); receiver test for 200/500/redirect.
 5. **proc + fulcra + fake cli**: `run_group`, closed call union, wrappers, `fake_fulcra.py`. *done:* T3 and T7 (×50 no leaks).

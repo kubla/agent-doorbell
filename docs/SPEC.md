@@ -42,12 +42,11 @@ token-free companion to the connect-our-agents skill. it notices (a) new connect
 poll (60s) and reconcile (3600s) are constants. the top-level `sweep_interval_s` config key is a positive integer in seconds and defaults to 60. env overrides: `DOORBELL_WAKE_URL`, `DOORBELL_WAKE_SECRET`, `DOORBELL_CONFIG`, `DOORBELL_STATE_DIR`. `DOORBELL_TESTING=1` allows http wake urls (tests only).
 
 ### 3.2 fulcra calls (closed allowlist; anything else is a bug)
-read: `share list-incoming`, `share list-outgoing`, `data-updates <start> <end> --include-shared`, `get-records Event/<uuid> <start> <end> [--user-id]`, `webhook list`, `user-info`.
+read: `share list-incoming`, `share list-outgoing`, `get-records Event/<uuid> <start> <end> [--user-id <peer>]`, `webhook list`, `user-info`.
 write: `webhook create` only.
 shapes observed 2026-12-08 [V]:
 - `share list-incoming`: json per line: `grant_type, grant_id, group_id, datashare_id, datashare_name, sharing_fulcra_userid, sharing_fulcra_user_name, fulcra_data_types[], share_all_data, created_at, …`.
 - `share list-outgoing`: `datashare_id, datashare_name, fulcra_data_types[], permissions[], …`; `permissions[].allowed_fulcra_userid` per CLI.md:43.
-- `data-updates … --include-shared`: one object `{data_types{}, file_changes[], shared{<userid>:{name, data_types{type:count}}}, peers_checked}`. counts only, no record ids; includes unrelated shares.
 - `webhook list`: json per line `{id, fulcra_userid, url, event, arguments, delivery_format, …}`; no secret.
 - `webhook create --event --url(https) --arguments --secret(24–256)`: prints sub json **including the secret** (never log it). same url+event+arguments = upsert, replaces the secret. `record.write` filter: `{fulcra_userid, data_types[], sources[], tags[]}`; no content/kind filter.
 
@@ -69,7 +68,7 @@ done: table test over transitions.
 **B5 report requests, never accept.** first sight of a `grant_id` in `wants_to_connect` → one `connection_request` item. *src: SKILL.md:58-60; SCHED.md:23, 32.*
 done: re-run → no second item; fake-cli test proves no call outside §3.2 is ever made.
 
-**B6 ended.** a known peer's incoming grant disappearing from a successful `list-incoming` → one `connection_ended` item. if any fulcra call in the cycle fails, that cycle makes no connection decisions (a failed list is "don't know", not "empty"). *src: SKILL.md:118.*
+**B6 ended.** a known peer's incoming grant disappearing from a successful `list-incoming` → one `connection_ended` item. if either share list or the first-run `user-info` fails, that cycle makes no connection decisions (a failed list is "don't know", not "empty"). *src: SKILL.md:118.*
 done: failing/partial `list-incoming` → no ended item.
 
 **B7 silent baseline.** with no state file, the first fully successful poll records current connections and creates missing webhooks, sets the sweep cursor to now, and wakes for nothing. no backlog or 7-day scan. only things that appear afterward wake. a cycle that fails before finishing leaves no state file, so the next run is still the first run.
@@ -85,10 +84,14 @@ done: fixture with 1 missing + 2 foreign → 1 create, 0 deletes.
 
 **B11 direct deliveries are not ours.** fulcra posts straight to the wake url on each new record in a subscribed channel: `{data, eventId, name:"record.write", timestamp}`, `data` has record id, data type `Event`, sources, writer userid [P; openapi says `id` not `eventId` [V] → parse both]. only for immediate-delivery writes (current `connection send`) [P; changelog 2026-11-23 [V]]. acks wake the agent too; the routine ignores them. doorbell does nothing here; README documents it.
 
-**B12 poll.** every 60s (±10% jitter): `share list-incoming` + `share list-outgoing` → B1–B9. a quiet cycle makes exactly those 2 fulcra calls.
+**B12 poll.** every 60s (±10% jitter): `share list-incoming` + `share list-outgoing` → B1–B9. after baseline, these are the only calls if no sweep, reconciliation or webhook create is due.
 
-**B13 sweep (backup for missed webhooks).** when at least `sweep_interval_s` seconds (default 60) have elapsed since the cursor, checked once per poll cycle: `data-updates <cursor−30min> <now> --include-shared`; for each `shared[<userid>].data_types` key equal to a connected channel, read that channel with `get-records Event/<uuid> <cursor−30min> <now> --user-id <peer>`; then advance cursor to now. a message item is a record with `kind ∈ {message, reply}` (never `ack`) addressed to us (`recipients` absent, or containing an `agent_names` entry or `all`). if a channel yields any such records, also read all our outgoing Event channels shared with that peer over the same window (`get-records <our Event/uuid> <start> <end>`, no `--user-id`) and drop records that already have a reply/ack of ours with `in_reply_to == <their id>` (this stops the webhook+sweep double wake). the sweep cursor persists, so a long outage just widens the next window. *src: SKILL.md:106 (addressed-to-us, non-ack), 111, 114-116 (30-min overlap); SCHED.md:9, 18.* this is SKILL.md:106's "nothing on your channel answers it" check, applied in the sweep only; direct webhook deliveries stay unfiltered.
-done: window = cursor−30min; unrelated shared types cause 0 reads; ack and not-addressed records yield no item; a record answered on any of our channels for that peer yields no item; no own-channel read when the peer read found nothing; failed read leaves the cursor unmoved.
+**B13 sweep.** the sweep backs up missed webhooks. only single-record writes with `delivery=immediate` trigger `record.write`. batch writes never do, so the sweep is their only wake path.
+
+after baseline, check once per poll whether `sweep_interval_s` seconds (default 60) have elapsed since the cursor. when due, run `get-records Event/<uuid> <cursor-30min> <now> --user-id <peer>` once per connected channel. keep messages and replies with no `recipients` field or with a recipient matching `agent_names` or `all`. if any match, read our outgoing channels shared with that peer over the same window without `--user-id`. drop messages whose id appears in `in_reply_to` on any of those channels. *src: SKILL.md:106, 111, 114-116; SCHED.md:9, 18.*
+
+a failed or timed-out peer or own-channel read logs `sweep_failed call=GetRecords kind=...` and skips only the affected incoming channel. other channels can still wake. any read failure keeps the cursor in place. the 30-minute overlap and deduplication against `pending` and `seen` make retries safe (B14). when all reads succeed, advance the cursor to now and log one line `sweep_ok channels=<n> records=<n> ms=<n>`. the counts cover connected channels and all records returned by their peer reads, excluding own-channel reads.
+done: one peer read per connected channel from cursor−30min to now. acks and unaddressed records alone trigger no own reads. answered messages yield no item. either read failing leaves the cursor in place while other channels can wake. a successful retry advances the cursor, logs the counts and delivers no duplicate items.
 
 **B14 wake only on news, once per item.** new items (B5, B6, B13) are added to `pending` unless their key is already in `pending` or `seen`. when `pending` is non-empty, POST one wake with all pending items (B16). on 2xx: move keys to `seen`, clear `pending`. on anything else: keep `pending`; the next cycle retries it. keys: `request:<grant_id>`, `ended:<grant_id>`, `msg:<record_id>`. `seen` entries older than 30 days are dropped on save. delivery is at-least-once.
 done: 100 quiet cycles → 0 POSTs; 500 then 200 → items delivered once, then never again.
@@ -98,7 +101,7 @@ done: kill mid-write leaves the old file intact.
 
 **B16 wake POST.** https only, tls verified, redirects not followed, 20s timeout, body per §6, headers per §6.2. 2xx = success; anything else logged (status only) and retried next cycle.
 
-**B17 hard timeouts, process group.** each fulcra call runs in its own session; on timeout SIGTERM the group, 5s grace, SIGKILL, reap. timeouts: 30s default, 90s `data-updates`, 60s `get-records`. *why seen: the old poller's `subprocess.run(timeout)` kills only the direct child; right now three orphaned `fulcra-api get-records` processes (ppid 54, ~1h/3.8h/9h old) are running on this box [V ps].* a timed-out call counts as a failed call (B6 rule: that cycle makes no decisions).
+**B17 hard timeouts, process group.** each fulcra call runs in its own session. on timeout, send SIGTERM to the group, allow 5s grace, send SIGKILL and reap. the timeout is 30s by default and 60s for `get-records`. poll failures follow B6 and sweep failures follow B13.
 done: fake cli spawning a grandchild and sleeping → after timeout no process of either survives; repeat 50× leaks 0.
 
 **B18 no overlap.** `flock(LOCK_EX|LOCK_NB)` on `lock` for each cycle; a second run exits 0 logging `skip_locked`.
@@ -143,10 +146,11 @@ A live Grok Bot routine webhook (2026-12-08) rejected github-hmac with 401 and a
   "channels": { "<peer_userid>|Event/<uuid>": {"status","grant_id","datashare_id","peer_name","our_channels":list,"has_webhook":bool,"our_outboxes_at_request":list|null} },
   "pending": [item…], "seen": {"<key>": iso} }
 ```
-never stored: secrets, `webhook create` output, message bodies, stderr. mode 0600.
+never stored: secrets, `webhook create` output, message bodies, raw stderr (only the scrubbed tail in §8 is logged). mode 0600.
 
 ## 8. security
-- secret from env or 0600 config; never in logs, state, heartbeat, dry-run, wake body, errors. fulcra calls are logged by kind and exit status, never argv or output. secret is on fulcra's argv during `webhook create` (accepted).
+- the wake secret comes from the environment or a 0600 secret file. it appears on fulcra's argv during `webhook create`. keep argv and stdout out of logs.
+- on a non-zero exit, `poll_failed` and `sweep_failed` include `stderr=<scrubbed tail>` when nonempty. collapse whitespace and redact urls, bearer tokens, token-like strings of 24 or more characters and any webhook secret passed to the call before taking the last 200 characters.
 - doorbell never reads fulcra credentials; no login automation.
 - peer text is untrusted: only `peer_name` forwarded, stripped and capped; sample prompt says treat as data.
 - https only, no redirects. config/state 0600, dir 0700.
@@ -155,8 +159,9 @@ never stored: secrets, `webhook create` output, message bodies, stderr. mode 060
 ## 9. failure handling (seen failures only)
 | failure | handling |
 |---|---|
-| fulcra call hangs | group kill at timeout; that cycle makes no decisions (B17, B6) |
-| any fulcra call errors (incl. transient network, seen) | log status, skip decisions this cycle, next cycle retries |
+| fulcra call hangs | terminate the process group (B17) |
+| mandatory poll read fails | log `poll_failed` and retry next cycle (B6) |
+| sweep read fails | log `sweep_failed`, skip that channel and retain the cursor (B13) |
 | two runs overlap | second skips (B18) |
 | daemon dies silently | heartbeat goes stale; `status` exits 2; `install --ensure` restarts (B19, B21) |
 | wake POST fails | items stay pending, retried next cycle (B14) |
