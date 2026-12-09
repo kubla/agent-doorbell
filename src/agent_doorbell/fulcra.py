@@ -1,7 +1,7 @@
 """Allowlisted Fulcra calls."""
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TypeVar
@@ -11,6 +11,7 @@ from . import proc
 from .model import (
     ChannelRef,
     DataType,
+    DataUpdatesResult,
     Failed,
     IncomingShare,
     Ok,
@@ -157,7 +158,7 @@ class Fulcra:
     def webhook_list(self, wake_url: str) -> Result[tuple[WebhookSub, ...]]:
         return self._parse(WebhookList(), lambda stdout: parse.parse_webhooks(stdout, wake_url))
 
-    def data_updates(self, start: datetime, end: datetime) -> Result[Mapping[UserId, frozenset[DataType]]]:
+    def data_updates(self, start: datetime, end: datetime) -> Result[DataUpdatesResult]:
         return self._parse(DataUpdates(start, end), parse.parse_data_updates)
 
     def get_records(self, ref: ChannelRef, start: datetime, end: datetime) -> Result[tuple[Record, ...]]:

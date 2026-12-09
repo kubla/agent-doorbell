@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agent_doorbell.model import ChannelRef, Kind
+from agent_doorbell.model import ChannelRef, DataUpdatesResult, Kind
 from agent_doorbell.parse import (
     is_event_type,
     parse_data_updates,
@@ -53,10 +53,34 @@ class ParseTest(unittest.TestCase):
             self.assertEqual(share.allowed, frozenset({fake_id(101), fake_id(103)}))
 
     def test_data_updates(self):
-        self.assertEqual(parse_data_updates(fixture("data_updates.json")), {
+        self.assertEqual(parse_data_updates(fixture("data_updates.json")), DataUpdatesResult({
             fake_id(101): frozenset({f"Event/{fake_id(1)}", "FileChange"}),
             fake_id(103): frozenset({f"NumericAnnotation/{fake_id(10)}"}),
-        })
+        }, ()))
+
+    def test_data_updates_skips_peer_error(self):
+        owner_a, owner_b = fake_id(101), fake_id(102)
+        event = f"Event/{fake_id(1)}"
+        shared = {
+            owner_a: {"name": "X", "data_types": {event: 2}},
+            owner_b: {"error": "timeout", "name": "Y"},
+        }
+        result = parse_data_updates(json.dumps({"shared": shared}))
+        self.assertEqual(result.updates, {owner_a: frozenset({event})})
+        self.assertEqual(result.skipped, ((owner_b, "timeout"),))
+
+        shared[owner_b]["error"] = {"reason": "timeout"}
+        result = parse_data_updates(json.dumps({"shared": shared}))
+        self.assertEqual(result.skipped, ((owner_b, "unknown"),))
+
+    def test_data_updates_rejects_malformed_peers(self):
+        for peer, exception in (
+            ({"name": "Y"}, KeyError),
+            (["error"], TypeError),
+            ({"error": "timeout", "data_types": None}, AttributeError),
+        ):
+            with self.subTest(peer=peer), self.assertRaises(exception):
+                parse_data_updates(json.dumps({"shared": {fake_id(102): peer}}))
 
     def test_records(self):
         records = parse_records(fixture("records.jsonl"))

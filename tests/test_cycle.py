@@ -245,6 +245,25 @@ class CycleTests(unittest.TestCase):
         [item] = json.loads(body)["items"]
         self.assertEqual(item["record_id"], "batch-message")
 
+    def test_sweep_wakes_for_message_when_another_peer_times_out(self):
+        send = Mock(return_value=Ok(WakeResponse(200, "")))
+        deps = replace(self.deps("https://example.invalid/wake"), send=send)
+        self.run_checked_cycle(deps, NOW - timedelta(minutes=20))
+        (self.scenario / "data_updates.json").write_text(json.dumps({"shared": {
+            "peer-1": {"name": "X", "data_types": {event(1): 2}},
+            "peer-4": {"error": "timeout", "name": "Y"},
+        }}))
+        self.records(event(1), {"id": "message", "kind": "message"})
+
+        self.run_checked_cycle(deps, NOW)
+
+        send.assert_called_once()
+        _, body, _ = send.call_args.args
+        [item] = json.loads(body)["items"]
+        self.assertEqual((item["type"], item["record_id"]), ("message", "message"))
+        self.assertEqual(self.store.load().sweep_cursor, NOW)
+        self.assertIn(("sweep_peer_skipped", {"owner": "peer-4", "reason": "timeout"}), self.logs)
+
     def test_sweep_checks_both_own_channels_for_answers(self):
         receiver = self.receiver()
         deps = self.deps(receiver.url)
