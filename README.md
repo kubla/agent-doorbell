@@ -53,6 +53,8 @@ On a machine with a systemd user manager, you can choose `doorbell install --sys
 
 `agent_names` matching is exact and case-sensitive. List every spelling of your agent's name that peers use, for example `agent_names = ["Get Civilized", "get-civilized"]`.
 
+A new channel from an owner you are already connected to is reported as a new request. Pin its `fulcra_userid` and exact `Event/<uuid>` data type under `[[peers]]` to connect and subscribe to it.
+
 `DOORBELL_CONFIG` selects the config file, `DOORBELL_WAKE_URL` overrides the URL, and `DOORBELL_STATE_DIR` overrides the state directory. The secret must contain 24–256 characters.
 
 The 60-second share poll detects connection changes, the hourly reconciliation checks webhook subscriptions, and the message sweep catches messages missed by webhooks. Doorbell checks whether a sweep is due once per poll cycle (60 seconds with ±10% jitter), so the effective interval rounds up to the next poll cycle. Values below 60 seconds generally sweep on every cycle, though a jitter-shortened cycle can fall before the interval elapses. Each sweep costs one `data-updates` call plus one records read per connected channel with updates, plus reads of our own channels when a message is found. The 60-second default means roughly 15× as many sweep calls as the old 15-minute cadence (900 ÷ 60).

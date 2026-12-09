@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- Report additional channels from an already connected Fulcra owner as new requests and require an exact channel pin before subscribing.
 - Make the message sweep interval configurable with `sweep_interval_s`, defaulting to 60 seconds.
 - Dry-run masks the wake URL in the planned webhook create command.
 - wake-test prints the response body and an auth hint on failure.
