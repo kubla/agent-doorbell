@@ -1,4 +1,5 @@
 import random
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -23,6 +24,7 @@ class Deps:
     )
     log: Callable[..., None]
     version: str
+    clock: Callable[[], float] = field(default=time.monotonic, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -41,17 +43,22 @@ def _stderr_field(failure: Failed) -> dict[str, str]:
 def _sweep(
     deps: Deps, channels: Mapping[ChannelRef, ChannelState], cursor: datetime, now: datetime
 ) -> tuple[tuple[WakeItem, ...], datetime]:
+    started = deps.clock()
     start, end = core.sweep_window(cursor, now)
     items: list[WakeItem] = []
-    next_cursor = now
+    failed = False
+    channels_read = 0
+    records_read = 0
     for ref, channel in channels.items():
         if channel.status != Status.CONNECTED:
             continue
         records = deps.fulcra.get_records(ref, start, end)
         if isinstance(records, Failed):
             deps.log("sweep_failed", call=GetRecords.__name__, kind=records.kind, **_stderr_field(records))
-            next_cursor = cursor
+            failed = True
             continue
+        channels_read += 1
+        records_read += len(records.value)
         messages = core.new_messages(ref, records.value, deps.cfg.agent_names)
         if not messages:
             continue
@@ -60,12 +67,16 @@ def _sweep(
             own = deps.fulcra.get_own_records(our_channel, start, end)
             if isinstance(own, Failed):
                 deps.log("sweep_failed", call=GetRecords.__name__, kind=own.kind, **_stderr_field(own))
-                next_cursor = cursor
+                failed = True
                 break
             own_records.extend(own.value)
         else:
             items.extend(core.drop_answered(messages, own_records))
-    return tuple(items), next_cursor
+    if failed:
+        return tuple(items), cursor
+    elapsed_ms = int((deps.clock() - started) * 1000)
+    deps.log("sweep_ok", channels=channels_read, records=records_read, ms=elapsed_ms)
+    return tuple(items), now
 
 
 def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:

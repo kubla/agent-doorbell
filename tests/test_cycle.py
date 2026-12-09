@@ -242,6 +242,7 @@ class CycleTests(unittest.TestCase):
 
         self.run_checked_cycle(deps, NOW + timedelta(seconds=60))
         self.assertFalse(any(call[0] == "get-records" for call in self.calls()))
+        self.assertFalse(any(event == "sweep_ok" for event, _ in self.logs))
         self.assertEqual(receiver.requests, [])
 
         self.run_checked_cycle(deps, NOW + timedelta(seconds=900))
@@ -278,6 +279,7 @@ class CycleTests(unittest.TestCase):
         _, body, _ = send.call_args.args
         self.assertEqual([item["record_id"] for item in json.loads(body)["items"]], ["message-1", "message-3"])
         self.assertEqual([log for log in self.logs if log[0] == "sweep_failed"], [("sweep_failed", fields)])
+        self.assertFalse(any(event == "sweep_ok" for event, _ in self.logs))
         self.assertEqual(self.store.load().sweep_cursor, cursor)
 
         (self.scenario / control).unlink()
@@ -292,7 +294,8 @@ class CycleTests(unittest.TestCase):
 
     def test_sweep_checks_both_own_channels_for_answers(self):
         send = Mock(return_value=Ok(WakeResponse(200, "")))
-        deps = replace(self.deps("https://example.invalid/wake"), send=send)
+        deps = replace(self.deps("https://example.invalid/wake"), send=send,
+                       clock=iter((10.0, 13.125)).__next__)
         outgoing = self.scenario / "outgoing.jsonl"
         with outgoing.open("a") as file:
             file.write(json.dumps({
@@ -306,6 +309,7 @@ class CycleTests(unittest.TestCase):
                      {"id": "answered", "kind": "message"},
                      {"id": "ack", "kind": "ack"},
                      {"id": "other", "kind": "message", "recipients": ["other"]})
+        self.records(event(2), {"id": "peer-ack", "kind": "ack"})
         self.records(event(11), {"id": "our-ack", "kind": "ack", "in_reply_to": "acked"})
         self.records(event(21), {"id": "our-reply", "kind": "reply", "in_reply_to": "answered"})
         call_count = len(self.calls())
@@ -316,6 +320,8 @@ class CycleTests(unittest.TestCase):
         _, body, _ = send.call_args.args
         [item] = json.loads(body)["items"]
         self.assertEqual((item["type"], item["record_id"]), ("message", "unanswered"))
+        self.assertEqual([fields for event, fields in self.logs if event == "sweep_ok"],
+                         [{"channels": 3, "records": 6, "ms": 3125}])
         window = ["2026-12-08T13:10:00Z", "2026-12-08T14:00:00Z"]
         self.assertEqual(self.calls()[call_count:], [
             ["share", "list-incoming"], ["share", "list-outgoing"],
@@ -340,12 +346,14 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.store.load().sweep_cursor, NOW)
 
     def test_sweep_with_no_connected_channels_advances_cursor(self):
-        deps = self.deps("https://example.invalid/wake")
+        deps = replace(self.deps("https://example.invalid/wake"), clock=iter((1.0, 1.25)).__next__)
         self.incoming(4)
         self.prepare_sweep(deps)
         call_count = len(self.calls())
         self.run_checked_cycle(deps, NOW)
         self.assertEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
+        self.assertEqual([fields for event, fields in self.logs if event == "sweep_ok"],
+                         [{"channels": 0, "records": 0, "ms": 250}])
         self.assertEqual(self.store.load().sweep_cursor, NOW)
 
     def test_pending_survives_500_then_delivers(self):

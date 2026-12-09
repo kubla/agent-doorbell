@@ -8,6 +8,7 @@ import sys
 import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -211,6 +212,15 @@ class CLICommandTest(unittest.TestCase):
             self.configure(receiver.url)
             stdout, _ = self.invoke("wake-test", code=1)
             self.assertEqual(stdout, "wake-test: HTTP 500\nresponse: " + "é" * 500 + "\n")
+
+    def test_successful_sweep_logs_summary(self):
+        self.configure()
+        self.invoke("run", "--once")
+        state = self.store.load()
+        self.store.save(replace(state, sweep_cursor=state.sweep_cursor - timedelta(hours=1)))
+        self.invoke("run", "--once")
+        log = self.store.state_dir / "doorbell.log"
+        self.assertRegex(log.read_text(), r"(?m)^\S+Z sweep_ok channels=\d+ records=\d+ ms=\d+$")
 
     def test_failed_cycle_logs_and_rotates(self):
         self.configure()
