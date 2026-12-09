@@ -1,7 +1,8 @@
 # Grok Bot routine
 
 1. Create a Grok Bot routine with a webhook trigger.
-2. Copy the trigger URL into `wake.url` in `~/.config/doorbell/config.toml` and set `wake.auth = "github-hmac"`.
+2. Copy the trigger URL into `wake.url` in `~/.config/doorbell/config.toml` and set `wake.auth = "bearer"`.
+   Grok Bot routine webhooks require an `Authorization: Bearer <secret>` header.
 3. Put the trigger secret on a single line in `~/.config/doorbell/secret` and run `chmod 600 ~/.config/doorbell/secret`.
 4. Use the following routine prompt.
 

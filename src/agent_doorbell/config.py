@@ -62,7 +62,7 @@ def load_config(path: Path | None, env: Mapping[str, str]) -> Config:
     ):
         raise ConfigError("Wake URL must be an HTTPS URL")
 
-    auth = wake.get("auth", "github-hmac")
+    auth = wake.get("auth", "bearer")
     if auth not in ("github-hmac", "bearer"):
         raise ConfigError("Unknown wake auth")
 

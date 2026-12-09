@@ -102,7 +102,7 @@ class CLICommandTest(unittest.TestCase):
         self.assertEqual(skeleton["agent_names"], ["replace-me"])
         self.assertEqual(skeleton["wake"], {
             "url": "https://example.invalid/replace-me",
-            "auth": "github-hmac",
+            "auth": "bearer",
             "secret_env": "DOORBELL_WAKE_SECRET",
         })
         stdout, _ = self.invoke("init")

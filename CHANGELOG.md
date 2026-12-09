@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- Default wake auth is now bearer; github-hmac remains supported.
 - License: Apache-2.0.
 - Detect Fulcra connection requests, ended connections, and new messages.
 - Set up direct record webhooks and send signed wakes from the poller.

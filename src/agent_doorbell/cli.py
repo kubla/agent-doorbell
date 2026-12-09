@@ -18,7 +18,7 @@ _CONFIG_SKELETON = """agent_names = ["replace-me"]
 
 [wake]
 url = "https://example.invalid/replace-me"
-auth = "github-hmac"
+auth = "bearer"
 secret_env = "DOORBELL_WAKE_SECRET"
 
 # [[peers]]

@@ -40,7 +40,7 @@ On a machine with a systemd user manager, you can choose `doorbell install --sys
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `wake.url` | HTTPS endpoint for both kinds of wakes | Required |
-| `wake.auth` | Authentication for Doorbell's own POSTs | `github-hmac` |
+| `wake.auth` | Authentication for Doorbell's own POSTs | `bearer` |
 | `wake.secret_env` | Name of the environment variable holding the wake secret | `DOORBELL_WAKE_SECRET` |
 | `wake.secret_file` | Single-line wake secret file used when the named variable is unset | `~/.config/doorbell/secret` |
 | `agent_names` | Names used to identify messages addressed to your agent | Required, at least one |
@@ -63,9 +63,9 @@ Both paths send JSON to `wake.url`. Check the payload to decide how to handle it
 
 Direct webhooks wake the agent for acknowledgments too. The agent should ignore those after checking the record. Periodic sweeps can catch messages missed by direct webhooks.
 
-Doorbell's default `github-hmac` mode sends `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body>`. With `bearer`, it sends `Authorization: Bearer <secret>`. Fulcra sends and authenticates its direct webhooks independently.
+Doorbell defaults to `bearer` and sends `Authorization: Bearer <secret>`. The optional `github-hmac` mode sends `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body>`. A live Grok Bot routine webhook rejected `github-hmac` with HTTP 401 and accepted `bearer` with HTTP 200. Fulcra sends and authenticates its direct webhooks independently.
 
-See the [worked routine example](examples/grok-bot-routine.md). To test Doorbell's POST contract locally, set `RECEIVER_SECRET` in your environment and run `python3 examples/receiver.py`. It listens on `127.0.0.1:8000` and prints the JSON body after verifying the HMAC. For a local Doorbell test, set `DOORBELL_TESTING=1` and `DOORBELL_WAKE_URL=http://127.0.0.1:8000`.
+See the [worked routine example](examples/grok-bot-routine.md). To test Doorbell's POST contract locally, set `RECEIVER_SECRET` in your environment and run `python3 examples/receiver.py`. It listens on `127.0.0.1:8000` and prints the JSON body after verifying either a valid HMAC signature or a valid bearer token. For a local Doorbell test, set `DOORBELL_TESTING=1` and `DOORBELL_WAKE_URL=http://127.0.0.1:8000`.
 
 ## Security
 

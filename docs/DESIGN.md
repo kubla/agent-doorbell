@@ -131,7 +131,7 @@ local git repo under `/workspace/agent-doorbell`; no GitHub repo until Michael s
 **Fulcra writes, exactly:** `webhook create` once per connected peer channel (N, printed by the dry-run first; I will ask for approval with that number — if N > 1 I can pin one peer with a temp config to keep it at 1), all pointing at the throwaway URL; then I delete the same N subscriptions by id with `uvx fulcra-api webhook delete <id>`, found by filtering `webhook list` on the throwaway URL (the doorbell tool itself never deletes). zero record writes, zero sends, zero share changes. the old poller and its files are not touched; doorbell uses a temp `state_dir`.
 **Needs from Grok Bot:** a throwaway routine with a webhook trigger whose prompt is "log the event and stop", its URL, and its secret, dropped into a 0600 env file on the box (never in chat). then:
 1. `doorbell run --once --dry-run` against live Fulcra → read the plan.
-2. `doorbell wake-test` in `github-hmac`, then `bearer` → routine fires, HTTP 2xx (grok strips signature headers, so success = accepted, not header inspection).
+2. Run `doorbell wake-test` with the default `bearer` mode and verify that the routine fires and returns HTTP 2xx. The Grok Bot routine webhook returned HTTP 401 with `github-hmac` and HTTP 200 with `bearer` in the live test.
 3. approved creates (step above) → `webhook list` shows them → deletes → list shows none of ours.
 4. if a peer happens to write during the window, a direct delivery reaches the throwaway routine (bonus evidence for Q3, not required).
 

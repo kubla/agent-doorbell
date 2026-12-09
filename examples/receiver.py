@@ -13,7 +13,11 @@ def main():
             body = self.rfile.read(int(self.headers["Content-Length"]))
             signature = self.headers.get("X-Hub-Signature-256", "").encode()
             expected = b"sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest().encode()
-            if not hmac.compare_digest(signature, expected):
+            authorization = self.headers.get("Authorization", "").encode()
+            if not (
+                hmac.compare_digest(signature, expected)
+                or hmac.compare_digest(authorization, b"Bearer " + secret)
+            ):
                 self.send_error(401)
                 return
             try:

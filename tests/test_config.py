@@ -37,13 +37,18 @@ class ConfigTest(unittest.TestCase):
     def test_defaults(self):
         config = load_config(self.path, self.env)
         self.assertEqual(config.wake_url, "https://wake.example")
-        self.assertEqual(config.auth, "github-hmac")
+        self.assertEqual(config.auth, "bearer")
         self.assertEqual(config.agent_names, ("agent",))
         self.assertEqual(config.pins, frozenset())
         self.assertEqual(config.fulcra_cmd, ("uvx", "fulcra-api@0.1.62"))
         self.assertEqual(config.state_dir, Path("~/.local/state/doorbell").expanduser())
         self.assertTrue(config.secret.reveal() == self.secret)
         self.assertNotIn(self.secret, repr(config))
+
+    def test_explicit_github_hmac_auth(self):
+        self.contents += 'auth = "github-hmac"\n'
+        self.write_config()
+        self.assertEqual(load_config(self.path, self.env).auth, "github-hmac")
 
     def test_config_values_and_overrides(self):
         peer = "00000000-0000-4000-8000-000000000101"
