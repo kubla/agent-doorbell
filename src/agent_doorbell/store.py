@@ -111,6 +111,7 @@ class Store:
             for key, channel in _require(raw["channels"], dict).items():
                 owner, data_type = key.split("|")
                 our_channels = _require(channel["our_channels"], list)
+                snapshot = channel.get("our_outboxes_at_request")
                 channels[ChannelRef(UserId(owner), DataType(data_type))] = ChannelState(
                     Status(channel["status"]),
                     GrantId(_require(channel["grant_id"], str)),
@@ -118,6 +119,9 @@ class Store:
                     _require(channel["peer_name"], str),
                     tuple(DataType(_require(value, str)) for value in our_channels),
                     _require(channel["has_webhook"], bool),
+                    our_outboxes_at_request=None if snapshot is None else tuple(
+                        DataType(_require(value, str)) for value in _require(snapshot, list)
+                    ),
                 )
             return State(
                 UserId(_require(raw["our_userid"], str)),

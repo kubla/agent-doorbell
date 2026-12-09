@@ -48,8 +48,17 @@ def derive_channels(
             share.data_type for share in outgoing if cand.ref.owner in share.allowed
         ))
         prior = prev.get(cand.ref)
-        connected = our_channels and (
-            cand.ref in established or cand.ref.owner not in established_owners
+        current = set(our_channels)
+        snapshot = tuple(sorted(current))
+        if (
+            prior is not None
+            and prior.status != Status.ENDED
+            and prior.our_outboxes_at_request is not None
+        ):
+            snapshot = prior.our_outboxes_at_request
+        new_outbox = current.difference(snapshot)
+        connected = bool(current) and (
+            cand.ref in established or cand.ref.owner not in established_owners or bool(new_outbox)
         )
         channels[cand.ref] = ChannelState(
             status=Status.CONNECTED if connected else Status.WANTS_TO_CONNECT,
@@ -58,6 +67,7 @@ def derive_channels(
             peer_name=cand.peer_name,
             our_channels=our_channels,
             has_webhook=prior is not None and prior.grant_id == cand.grant_id and prior.has_webhook,
+            our_outboxes_at_request=snapshot,
         )
     for ref, prior in prev.items():
         if ref not in channels:

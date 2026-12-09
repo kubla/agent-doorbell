@@ -75,6 +75,7 @@ class ChannelState:
     peer_name: str
     our_channels: tuple[DataType, ...]
     has_webhook: bool
+    our_outboxes_at_request: tuple[DataType, ...] | None = None
 
 
 @dataclass(frozen=True)

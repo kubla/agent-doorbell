@@ -149,7 +149,13 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(len(receiver.requests), 1)
         self.assertEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
 
+    def test_new_channel_from_connected_owner_subscribes_after_share_back(self):
+        self.check_new_channel_from_connected_owner(pin=False)
+
     def test_new_channel_from_connected_owner_subscribes_after_pinning(self):
+        self.check_new_channel_from_connected_owner(pin=True)
+
+    def check_new_channel_from_connected_owner(self, *, pin):
         send = Mock(return_value=Ok(WakeResponse(200, "")))
         deps = replace(self.deps("https://example.invalid/wake"), send=send)
         self.baseline(deps)
@@ -168,12 +174,22 @@ class CycleTests(unittest.TestCase):
         channels = self.store.load().channels
         self.assertEqual(channels[established], previous[established])
         self.assertEqual(channels[new].status, Status.WANTS_TO_CONNECT)
+        self.assertEqual(channels[new].our_outboxes_at_request, (event(11),))
         self.assertFalse(any(call[:2] == ["webhook", "create"] for call in self.calls()[call_count:]))
 
-        pinned = replace(deps, cfg=replace(deps.cfg, pins=frozenset({new})))
-        self.run_checked_cycle(pinned, NOW + timedelta(minutes=3))
+        expected = previous[established]
+        if pin:
+            deps = replace(deps, cfg=replace(deps.cfg, pins=frozenset({new})))
+        else:
+            with (self.scenario / "outgoing.jsonl").open("a") as file:
+                file.write(json.dumps({
+                    "fulcra_data_types": [event(21)],
+                    "permissions": [{"allowed_fulcra_userid": "peer-1"}],
+                }) + "\n")
+            expected = replace(expected, our_channels=(event(11), event(21)))
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=3))
         channels = self.store.load().channels
-        self.assertEqual(channels[established], previous[established])
+        self.assertEqual(channels[established], expected)
         self.assertEqual(channels[new].status, Status.CONNECTED)
         self.assertTrue(channels[new].has_webhook)
         send.assert_called_once()

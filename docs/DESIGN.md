@@ -43,7 +43,7 @@ class Status(StrEnum): WANTS_TO_CONNECT; CONNECTED; ENDED
 @dataclass(frozen=True) class Record: id: RecordId; start_time: datetime; kind: Kind | None; recipients: tuple[str, ...] | None
 @dataclass(frozen=True) class WebhookSub: id: WebhookId; url: str; owned_channel: ChannelRef | None   # None = foreign, parsed once
 
-@dataclass(frozen=True) class ChannelState: status: Status; grant_id: GrantId; datashare_id: str; peer_name: str; our_channels: tuple[DataType, ...]; has_webhook: bool
+@dataclass(frozen=True) class ChannelState: status: Status; grant_id: GrantId; datashare_id: str; peer_name: str; our_channels: tuple[DataType, ...]; has_webhook: bool; our_outboxes_at_request: tuple[DataType, ...] | None = None
 
 # wake items: closed union, each knows its dedupe key
 @dataclass(frozen=True) class ConnectionRequest: grant_id; datashare_id; ref: ChannelRef; peer_name: str   # key "request:<grant_id>"
@@ -91,7 +91,7 @@ def run_cycle(deps: Deps, now: datetime, *, dry_run=False) -> CycleReport
 1. `with lock:` else return `skipped_locked`.
 2. `state = store.load()`; `first = state is None`.
 3. **poll (always):** `list_incoming`, `list_outgoing`. any `Failed` → log kind, skip steps 4–6 (B6 rule), go to 7.
-   `nxt = derive_channels(...)` uses config pins and previously connected refs to identify established candidates by owner and exact `Event/<uuid>`. A candidate connects when its owner can read an outgoing channel and either the candidate is established or the owner has no established candidate. For an already connected owner, `poll_items` reports the new channel as a request. Pin the new ref under `[[peers]]` to connect it. Each newly connected channel without a webhook gets a `WebhookCreate` attempt. A failure leaves `has_webhook=False` and hourly reconciliation retries.
+   `nxt = derive_channels(...)` uses config pins and previously connected refs to identify established candidates by owner and exact `Event/<uuid>`. A candidate with a readable outgoing Event share connects if it is established, its owner has no established candidate, or the owner can read an outgoing Event UUID absent from the candidate's snapshot. Capture the snapshot from the current outgoing shares when a candidate first appears, reappears after ending, or has an unknown snapshot in legacy state. The optional snapshot lives in schema v1, where a missing or null value means unknown. For an already connected owner, `poll_items` reports the new channel as a request and emits no wake when it connects. An exact pin also allows the channel to connect using an existing outbox. Each newly connected channel without a webhook gets a `WebhookCreate` attempt. A failure leaves `has_webhook=False` and hourly reconciliation retries.
 4. **reconcile** if `now - last_reconcile >= 3600` or first: `webhook_list` → `webhooks_to_create` → creates.
 5. **sweep** if `now - sweep_cursor >= timedelta(seconds=cfg.sweep_interval_s)` (default 60s) and not first: `data_updates(sweep_window)` → `channels_to_read` → `get_records` each → `new_messages`; if any, `get_own_records` for each channel in `our_channels` over the same window → `drop_answered` with the combined records. cursor advances **only if every call succeeded**.
 6. **wake:** `state = add_pending(state, items)`; if `pending` and not first-run: `send`; `2xx` → `mark_delivered`.
