@@ -65,7 +65,7 @@ illegal states removed: no status other than the three, no item without its key,
 ## 4. pure core (core.py)
 ```python
 def candidates(shares: Sequence[IncomingShare], pins: frozenset[ChannelRef]) -> tuple[IncomingShare, ...]   # B2, B3 (legacy never parsed into IncomingShare)
-def derive_channels(prev: Mapping[ChannelRef, ChannelState], cands, outgoing: Sequence[OutgoingShare]) -> Mapping[ChannelRef, ChannelState]  # B4, has_webhook carried over
+def derive_channels(prev: Mapping[ChannelRef, ChannelState], cands, outgoing: Sequence[OutgoingShare], pins: frozenset[ChannelRef]) -> Mapping[ChannelRef, ChannelState]  # B4, has_webhook carried over
 def poll_items(prev, nxt) -> tuple[WakeItem, ...]                    # B5 new wants_to_connect, B6 vanished -> ended
 def webhooks_to_create(channels, subs: Sequence[WebhookSub], wake_url) -> tuple[ChannelRef, ...]   # B8, B10: connected and no owned sub
 def sweep_window(cursor: datetime, now: datetime) -> tuple[datetime, datetime]   # (cursor - 30min, now)
@@ -91,7 +91,7 @@ def run_cycle(deps: Deps, now: datetime, *, dry_run=False) -> CycleReport
 1. `with lock:` else return `skipped_locked`.
 2. `state = store.load()`; `first = state is None`.
 3. **poll (always):** `list_incoming`, `list_outgoing`. any `Failed` → log kind, skip steps 4–6 (B6 rule), go to 7.
-   `nxt = derive_channels(...)`; `items = poll_items(...)`; for each newly `connected` channel without webhook → `WebhookCreate` (a failure leaves `has_webhook=False`; hourly reconcile retries).
+   `nxt = derive_channels(...)` uses config pins and previously connected refs to identify established candidates by owner and exact `Event/<uuid>`. A candidate connects when its owner can read an outgoing channel and either the candidate is established or the owner has no established candidate. For an already connected owner, `poll_items` reports the new channel as a request. Pin the new ref under `[[peers]]` to connect it. Each newly connected channel without a webhook gets a `WebhookCreate` attempt. A failure leaves `has_webhook=False` and hourly reconciliation retries.
 4. **reconcile** if `now - last_reconcile >= 3600` or first: `webhook_list` → `webhooks_to_create` → creates.
 5. **sweep** if `now - sweep_cursor >= 900` and not first: `data_updates(sweep_window)` → `channels_to_read` → `get_records` each → `new_messages`; if any, `get_own_records` for each channel in `our_channels` over the same window → `drop_answered` with the combined records. cursor advances **only if every call succeeded**.
 6. **wake:** `state = add_pending(state, items)`; if `pending` and not first-run: `send`; `2xx` → `mark_delivered`.

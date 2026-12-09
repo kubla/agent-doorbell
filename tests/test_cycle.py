@@ -8,12 +8,13 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from agent_doorbell.cycle import Deps, run_cycle
 from agent_doorbell.fulcra import Fulcra
-from agent_doorbell.model import ChannelRef, Config, Secret, Status
+from agent_doorbell.model import ChannelRef, Config, Ok, Secret, Status
 from agent_doorbell.store import Store
+from agent_doorbell.wake import WakeResponse
 from tests.fakes.receiver import Receiver
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,12 +78,14 @@ class CycleTests(unittest.TestCase):
         path.parent.mkdir(exist_ok=True)
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
-    def incoming(self, *numbers):
+    def incoming(self, *numbers, owners=None):
+        owners = owners or {}
         self.jsonl("incoming.jsonl", *(
             {
                 "grant_type": "user", "grant_id": f"grant-{n}", "datashare_id": f"share-{n}",
                 "datashare_name": "connect-our-agents invitation",
-                "sharing_fulcra_userid": f"peer-{n}", "sharing_fulcra_user_name": f"Peer {n}",
+                "sharing_fulcra_userid": owners.get(n, f"peer-{n}"),
+                "sharing_fulcra_user_name": f"Peer {n}",
                 "fulcra_data_types": [event(n)],
             }
             for n in numbers
@@ -144,6 +147,35 @@ class CycleTests(unittest.TestCase):
         self.run_checked_cycle(deps, NOW + timedelta(minutes=2))
         self.assertEqual(len(receiver.requests), 1)
         self.assertEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
+
+    def test_new_channel_from_connected_owner_subscribes_after_pinning(self):
+        send = Mock(return_value=Ok(WakeResponse(200, "")))
+        deps = replace(self.deps("https://example.invalid/wake"), send=send)
+        self.baseline(deps)
+        previous = self.store.load().channels
+        established = ChannelRef("peer-1", event(1))
+        new = ChannelRef("peer-1", event(5))
+        self.incoming(1, 2, 3, 4, 5, owners={5: "peer-1"})
+        call_count = len(self.calls())
+
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=2))
+        send.assert_called_once()
+        _, body, _ = send.call_args.args
+        [item] = json.loads(body)["items"]
+        self.assertEqual((item["type"], item["grant_id"]), ("connection_request", "grant-5"))
+        channels = self.store.load().channels
+        self.assertEqual(channels[established], previous[established])
+        self.assertEqual(channels[new].status, Status.WANTS_TO_CONNECT)
+        self.assertFalse(any(call[:2] == ["webhook", "create"] for call in self.calls()[call_count:]))
+
+        pinned = replace(deps, cfg=replace(deps.cfg, pins=frozenset({new})))
+        self.run_checked_cycle(pinned, NOW + timedelta(minutes=3))
+        channels = self.store.load().channels
+        self.assertEqual(channels[established], previous[established])
+        self.assertEqual(channels[new].status, Status.CONNECTED)
+        self.assertTrue(channels[new].has_webhook)
+        send.assert_called_once()
 
     def test_disappearing_share_wakes_once(self):
         receiver = self.receiver()

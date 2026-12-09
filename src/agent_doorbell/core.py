@@ -37,15 +37,22 @@ def derive_channels(
     prev: Mapping[ChannelRef, ChannelState],
     cands: Iterable[IncomingShare],
     outgoing: Sequence[OutgoingShare],
+    pins: frozenset[ChannelRef],
 ) -> dict[ChannelRef, ChannelState]:
+    cands = tuple(cands)
+    established = pins | {ref for ref, prior in prev.items() if prior.status == Status.CONNECTED}
+    established_owners = {cand.ref.owner for cand in cands if cand.ref in established}
     channels = {}
     for cand in cands:
         our_channels = tuple(sorted(
             share.data_type for share in outgoing if cand.ref.owner in share.allowed
         ))
         prior = prev.get(cand.ref)
+        connected = our_channels and (
+            cand.ref in established or cand.ref.owner not in established_owners
+        )
         channels[cand.ref] = ChannelState(
-            status=Status.CONNECTED if our_channels else Status.WANTS_TO_CONNECT,
+            status=Status.CONNECTED if connected else Status.WANTS_TO_CONNECT,
             grant_id=cand.grant_id,
             datashare_id=cand.datashare_id,
             peer_name=cand.peer_name,
