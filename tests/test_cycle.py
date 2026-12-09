@@ -15,6 +15,7 @@ from agent_doorbell.fulcra import Fulcra
 from agent_doorbell.model import ChannelRef, Config, Ok, Secret, Status
 from agent_doorbell.store import Store
 from agent_doorbell.wake import WakeResponse
+from tests.fakes.allowlist import assert_allowlisted
 from tests.fakes.receiver import Receiver
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +39,7 @@ class CycleTests(unittest.TestCase):
             "no_proxy": "127.0.0.1",
         }))
         self.addCleanup(self.check_canary)
+        self.addCleanup(lambda: assert_allowlisted(self, self.calls()))
         self.jsonl("outgoing.jsonl", *(
             {"fulcra_data_types": [event(10 + n)], "permissions": [
                 {"allowed_fulcra_userid": f"peer-{n}"},
@@ -101,6 +103,14 @@ class CycleTests(unittest.TestCase):
         path = self.scenario / "calls.jsonl"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    def owned_webhooks(self, url, *numbers):
+        self.jsonl("webhooks.jsonl", *(
+            {"id": f"wh-{n}", "fulcra_userid": "u-self", "url": url, "event": "record.write",
+             "arguments": {"fulcra_userid": f"peer-{n}", "data_types": [event(n)]},
+             "delivery_format": "json"}
+            for n in numbers
+        ))
+
     def baseline(self, deps):
         return self.run_checked_cycle(deps, NOW)
 
@@ -130,6 +140,42 @@ class CycleTests(unittest.TestCase):
             [state.channels[ChannelRef(f"peer-{n}", event(n))].status for n in range(1, 5)],
             [Status.CONNECTED] * 3 + [Status.WANTS_TO_CONNECT],
         )
+
+    def test_hourly_reconcile_recreates_missing_webhook(self):
+        deps = replace(self.deps("https://wake.example", sweep_interval_s=7200), send=Mock())
+        self.baseline(deps)
+        self.owned_webhooks(deps.cfg.wake_url, 1, 2)
+
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=59))
+        calls = self.calls()[call_count:]
+        self.assertFalse(any(call[:2] in (["webhook", "list"], ["webhook", "create"]) for call in calls))
+
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=60))
+        calls = self.calls()[call_count:]
+        self.assertEqual(calls.count(["webhook", "list"]), 1)
+        creates = [json.loads(call[-1]) for call in calls if call[:2] == ["webhook", "create"]]
+        self.assertEqual(creates, [{"fulcra_userid": "peer-3", "data_types": [event(3)]}])
+        channels = self.store.load().channels
+        for n in (1, 2, 3):
+            self.assertTrue(channels[ChannelRef(f"peer-{n}", event(n))].has_webhook)
+
+    def test_reconcile_adopts_existing_owned_webhook(self):
+        deps = replace(self.deps("https://wake.example", sweep_interval_s=7200), send=Mock())
+        self.baseline(deps)
+        state = self.store.load()
+        peer = ChannelRef("peer-1", event(1))
+        channels = dict(state.channels)
+        channels[peer] = replace(channels[peer], has_webhook=False)
+        self.store.save(replace(state, channels=channels))
+        self.owned_webhooks(deps.cfg.wake_url, 1, 2, 3)
+
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=60))
+        self.assertTrue(self.store.load().channels[peer].has_webhook)
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=61))
+        self.assertFalse(any(call[:2] == ["webhook", "create"] for call in self.calls()[call_count:]))
 
     def test_new_request_wakes_once_with_signature(self):
         receiver = self.receiver()

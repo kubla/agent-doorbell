@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from agent_doorbell.cli import main
 from agent_doorbell.store import Store
+from tests.fakes.allowlist import assert_allowlisted
 from tests.fakes.receiver import Receiver
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +51,7 @@ class CLICommandTest(unittest.TestCase):
             "no_proxy": "127.0.0.1",
         }))
         self.addCleanup(self.check_canary_files)
+        self.addCleanup(lambda: assert_allowlisted(self, self.calls()))
 
     def check_canary_files(self):
         for path in (self.store.state_path, self.store.heartbeat_path,
@@ -90,7 +92,8 @@ class CLICommandTest(unittest.TestCase):
         }) + "\n")
 
     def calls(self):
-        return [json.loads(line) for line in (self.scenario / "calls.jsonl").read_text().splitlines()]
+        path = self.scenario / "calls.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def test_init_is_idempotent(self):
         stdout, _ = self.invoke("init")

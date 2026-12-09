@@ -72,6 +72,17 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(subs[0].id, fake_id(501))
         self.assertEqual(subs[2].url, "https://other.example")
 
+    def test_webhook_with_extra_argument_is_not_owned(self):
+        url = "https://wake.example"
+        line = json.dumps({
+            "id": fake_id(501), "fulcra_userid": fake_id(100), "url": url, "event": "record.write",
+            "arguments": {"fulcra_userid": fake_id(101), "data_types": [f"Event/{fake_id(1)}"],
+                          "sources": ["fixture"]},
+            "delivery_format": "json",
+        })
+        [subscription] = parse_webhooks(line, url)
+        self.assertIsNone(subscription.owned_channel)
+
     def test_user_info(self):
         self.assertEqual(parse_user_info(json.dumps({"userid": fake_id(100)})), fake_id(100))
 

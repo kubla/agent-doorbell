@@ -110,6 +110,17 @@ cmd = ["fake-fulcra", "--fixture"]
         config = load_config(self.path, {})
         self.assertTrue(config.secret.reveal() == self.secret)
 
+    def test_multiline_secret_file_rejected(self):
+        path = Path.home() / ".config" / "doorbell" / "secret"
+        path.parent.mkdir(parents=True)
+        second_line = "y" * 24
+        path.write_text(f"{self.secret}\n{second_line}\n", encoding="utf-8")
+        path.chmod(0o400)
+        with self.assertRaises(ConfigError) as error:
+            load_config(self.path, {})
+        self.assertNotIn(self.secret, str(error.exception))
+        self.assertNotIn(second_line, str(error.exception))
+
     def test_custom_secret_file_and_env_precedence(self):
         self.contents += 'secret_file = "~/custom-secret"\nsecret_env = "CUSTOM_SECRET"\n'
         self.write_config()
