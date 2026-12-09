@@ -169,6 +169,7 @@ class Ok(Generic[T]):
 class Failed:
     kind: Literal["timeout", "exit", "parse", "missing"]
     detail: str
+    stderr: str = ""
 
 
 Result = Ok[T] | Failed

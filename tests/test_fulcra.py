@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from agent_doorbell.fulcra import Fulcra, ListIncoming, WriteForbidden
 from agent_doorbell.model import ChannelRef, DataType, DataUpdatesResult, Failed, Ok, Secret, UserId
+from agent_doorbell.proc import run_group
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +22,7 @@ TYPE_UUID = "09e6a385-1cce-45b7-b06c-102562b0c5a7"
 DATA_TYPE = DataType(f"Event/{TYPE_UUID}")
 REF = ChannelRef(UserId("u-peer"), DATA_TYPE)
 URL = "https://example.test/wake"
-CANARY = "synthetic-test-canary-value"
+CANARY = "synthetic:test:canary:value"
 START = datetime.fromisoformat("2026-12-08T04:00:00.123-05:00")
 END = datetime.fromisoformat("2026-12-08T10:00:00+00:00")
 
@@ -98,13 +99,24 @@ class FulcraTests(unittest.TestCase):
         (self.scenario / "mode").write_text("fail")
         self.assertEqual(self.fulcra.list_incoming(), Failed("exit", "ListIncoming exit 1"))
 
-    def test_webhook_failure_detail_omits_secret(self):
+    def test_exit_stderr_is_scrubbed_and_single_line(self):
+        (self.scenario / "mode").write_text("fail")
+        token = "Ab_-.=+/" * 5
+        (self.scenario / "stderr").write_bytes(
+            f"\nfailed at {URL}\n  {token}\tBearer abc123\r\nreason: ".encode() + b"\xff\n"
+        )
+        self.assertEqual(self.fulcra.list_incoming(), Failed(
+            "exit", "ListIncoming exit 1", stderr="failed at <url> <redacted> <redacted> reason: �",
+        ))
+
+    def test_webhook_failure_scrubs_secret_before_taking_tail(self):
         (self.scenario / "fail_on").write_text("webhook create\n")
+        suffix = " reason" * 27
+        (self.scenario / "stderr").write_text("early diagnostic " + CANARY + suffix)
         self.assertEqual(self.fulcra.user_info(), Ok("u-self"))
         result = self.fulcra.webhook_create(REF, URL, Secret(CANARY))
-        self.assertIsInstance(result, Failed)
-        self.assertTrue(CANARY not in result.detail)
-        self.assertEqual(result, Failed("exit", "WebhookCreate exit 1"))
+        expected = ("early diagnostic <redacted>" + suffix)[-200:]
+        self.assertEqual(result, Failed("exit", "WebhookCreate exit 1", stderr=expected))
 
     def test_missing_binary(self):
         fulcra = Fulcra((str(self.scenario / "missing"),))
@@ -118,6 +130,12 @@ class FulcraTests(unittest.TestCase):
         (self.scenario / "mode").write_text("hang")
         fulcra = Fulcra(self.cmd, grace_s=0.2, timeouts={ListIncoming: 0.3})
         self.assertEqual(fulcra.list_incoming(), Failed("timeout", "ListIncoming"))
+
+    def test_timeout_drains_large_stderr(self):
+        script = "import sys, time; sys.stderr.buffer.write(b'x' * 1048576); time.sleep(10)"
+        result = run_group([sys.executable, "-c", script], timeout_s=1)
+        self.assertTrue(result.timed_out)
+        self.assertEqual(len(result.stderr), 1048576)
 
     def test_timeout_does_not_leave_grandchildren(self):
         (self.scenario / "mode").write_text("spawn-grandchild")

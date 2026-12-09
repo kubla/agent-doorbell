@@ -34,13 +34,17 @@ class CycleReport:
     wake_status: int | None = None
 
 
+def _stderr_field(failure: Failed) -> dict[str, str]:
+    return {"stderr": failure.stderr} if failure.stderr else {}
+
+
 def _sweep(
     deps: Deps, channels: Mapping[ChannelRef, ChannelState], cursor: datetime, now: datetime
 ) -> tuple[tuple[WakeItem, ...], datetime]:
     start, end = core.sweep_window(cursor, now)
     result = deps.fulcra.data_updates(start, end)
     if isinstance(result, Failed):
-        deps.log("sweep_failed", call=DataUpdates.__name__, kind=result.kind)
+        deps.log("sweep_failed", call=DataUpdates.__name__, kind=result.kind, **_stderr_field(result))
         return (), cursor
 
     for owner, error in result.value.skipped:
@@ -50,7 +54,7 @@ def _sweep(
     for ref in core.channels_to_read(result.value.updates, channels):
         records = deps.fulcra.get_records(ref, start, end)
         if isinstance(records, Failed):
-            deps.log("sweep_failed", call=GetRecords.__name__, kind=records.kind)
+            deps.log("sweep_failed", call=GetRecords.__name__, kind=records.kind, **_stderr_field(records))
             return (), cursor
         messages = core.new_messages(ref, records.value, deps.cfg.agent_names)
         if messages:
@@ -58,7 +62,7 @@ def _sweep(
             for our_channel in channels[ref].our_channels:
                 own = deps.fulcra.get_own_records(our_channel, start, end)
                 if isinstance(own, Failed):
-                    deps.log("sweep_failed", call=GetRecords.__name__, kind=own.kind)
+                    deps.log("sweep_failed", call=GetRecords.__name__, kind=own.kind, **_stderr_field(own))
                     return (), cursor
                 own_records.extend(own.value)
             messages = core.drop_answered(messages, own_records)
@@ -80,7 +84,7 @@ def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:
         user = fulcra.user_info() if first else None
         for call, result in ((ListIncoming, incoming), (ListOutgoing, outgoing), (UserInfo, user)):
             if isinstance(result, Failed):
-                log("poll_failed", call=call.__name__, kind=result.kind)
+                log("poll_failed", call=call.__name__, kind=result.kind, **_stderr_field(result))
                 if not dry_run:
                     store.write_heartbeat(now, ok=False)
                 return CycleReport("failed")

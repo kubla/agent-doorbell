@@ -28,6 +28,9 @@ def main() -> int:
         fail_on.exists()
         and any(args[:len(prefix)] == prefix for prefix in map(str.split, fail_on.read_text().splitlines()) if prefix)
     ):
+        stderr = scenario / "stderr"
+        if stderr.exists():
+            sys.stderr.buffer.write(stderr.read_bytes())
         return 1
 
     default = ""

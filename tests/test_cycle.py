@@ -310,6 +310,25 @@ class CycleTests(unittest.TestCase):
         self.assertEqual([call[1] for call in self.calls() if call[0] == "get-records"], [event(1)])
         self.assertEqual(self.store.load().sweep_cursor, NOW)
 
+    def test_poll_and_sweep_failures_log_stderr(self):
+        deps = self.deps("https://example.invalid/wake")
+        self.prepare_sweep(deps)
+        self.records(event(1), {"id": "message", "kind": "message"})
+        (self.scenario / "stderr").write_text("service unavailable")
+        for command, log_event, call in (
+            ("share list-incoming", "poll_failed", "ListIncoming"),
+            ("data-updates", "sweep_failed", "DataUpdates"),
+            (f"get-records {event(1)}", "sweep_failed", "GetRecords"),
+            (f"get-records {event(11)}", "sweep_failed", "GetRecords"),
+        ):
+            with self.subTest(command=command):
+                self.logs.clear()
+                (self.scenario / "fail_on").write_text(command)
+                self.run_checked_cycle(deps, NOW)
+                self.assertEqual(self.logs, [
+                    (log_event, {"call": call, "kind": "exit", "stderr": "service unavailable"}),
+                ])
+
     def test_sweep_failure_leaves_cursor_and_discards_messages(self):
         receiver = self.receiver()
         deps = self.deps(receiver.url)

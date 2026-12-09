@@ -1,6 +1,7 @@
 """Allowlisted Fulcra calls."""
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -77,6 +78,16 @@ def _utc(value: datetime) -> str:
     return value.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def _stderr_tail(stderr: str, secret: str = "") -> str:
+    if secret:
+        stderr = stderr.replace(secret, "<redacted>")
+    stderr = " ".join(stderr.split())
+    stderr = re.sub(r"https?://\S+", "<url>", stderr, flags=re.IGNORECASE)
+    stderr = re.sub(r"\bBearer \S+", "<redacted>", stderr, flags=re.IGNORECASE)
+    stderr = re.sub(r"[A-Za-z0-9_.=+/\-]{24,}", "<redacted>", stderr)
+    return stderr[-200:]
+
+
 def _argv(call: FulcraCall) -> list[str]:
     match call:
         case ListIncoming():
@@ -134,7 +145,8 @@ class Fulcra:
         if result.returncode is None:
             return Failed("missing", name)
         if result.returncode:
-            return Failed("exit", f"{name} exit {result.returncode}")
+            secret = call.secret.reveal() if isinstance(call, WebhookCreate) else ""
+            return Failed("exit", f"{name} exit {result.returncode}", stderr=_stderr_tail(result.stderr, secret))
         return Ok(result.stdout)
 
     def _parse(self, call: FulcraCall, parser: Callable[[str], T]) -> Result[T]:
