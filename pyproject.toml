@@ -9,7 +9,6 @@ requires-python = ">=3.11"
 dependencies = []
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-classifiers = ["License :: OSI Approved :: Apache Software License"]
 
 [project.scripts]
 doorbell = "agent_doorbell.cli:main"
