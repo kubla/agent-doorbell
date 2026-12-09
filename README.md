@@ -52,6 +52,8 @@ On a machine with a systemd user manager, you can choose `doorbell install --sys
 
 `agent_names` matching is exact and case-sensitive. List every spelling of your agent's name that peers use, for example `agent_names = ["Get Civilized", "get-civilized"]`.
 
+A new channel from an owner you are already connected to is reported as a new request. Pin its `fulcra_userid` and exact `Event/<uuid>` data type under `[[peers]]` to connect and subscribe to it.
+
 `DOORBELL_CONFIG` selects the config file, `DOORBELL_WAKE_URL` overrides the URL, and `DOORBELL_STATE_DIR` overrides the state directory. The secret must contain 24–256 characters. Doorbell polls every 60 seconds, sweeps every 15 minutes, and reconciles webhooks hourly.
 
 ## How it wakes your agent

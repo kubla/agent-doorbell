@@ -31,6 +31,10 @@ OTHER = ChannelRef(UserId("other"), PEER.data_type)
 SHARE = IncomingShare(PEER, GrantId("grant"), "share", "Peer", "connect-our-agents-peer")
 OUTGOING = OutgoingShare(DataType("Event/ours"), frozenset({PEER.owner, OTHER.owner}))
 REQUEST = ConnectionRequest(SHARE.grant_id, SHARE.datashare_id, PEER, SHARE.peer_name)
+SECOND = replace(
+    SHARE, ref=ChannelRef(PEER.owner, DataType("Event/second")),
+    grant_id=GrantId("second-grant"), datashare_id="second-share",
+)
 
 
 class CoreTests(unittest.TestCase):
@@ -59,15 +63,47 @@ class CoreTests(unittest.TestCase):
         prev = {}
         for step, (shares, outgoing, status, items, missing) in enumerate(cases):
             with self.subTest(step=step):
-                nxt = core.derive_channels(prev, shares, outgoing)
+                nxt = core.derive_channels(prev, shares, outgoing, frozenset())
                 self.assertEqual(nxt[PEER].status, status)
                 self.assertEqual(core.poll_items(prev, nxt), items)
                 self.assertEqual(core.needs_webhook(nxt), missing)
                 prev = nxt
 
+    def test_new_channel_from_connected_owner_requests_once_without_webhook(self):
+        outgoing = (OUTGOING,)
+        pins = frozenset()
+        prev = core.set_webhook(core.derive_channels({}, (SHARE,), outgoing, pins), (PEER,), True)
+        shares = (SECOND, SHARE)
+        nxt = core.derive_channels(prev, shares, outgoing, pins)
+
+        self.assertEqual(nxt[PEER], prev[PEER])
+        self.assertEqual(nxt[SECOND.ref].status, Status.WANTS_TO_CONNECT)
+        self.assertEqual(core.poll_items(prev, nxt), (
+            ConnectionRequest(SECOND.grant_id, SECOND.datashare_id, SECOND.ref, SECOND.peer_name),
+        ))
+        self.assertEqual(core.needs_webhook(nxt), ())
+        subs = (WebhookSub(WebhookId("owned"), "https://example.invalid/wake", PEER),)
+        self.assertEqual(core.webhooks_to_create(nxt, subs), ())
+
+        repeated = core.derive_channels(nxt, shares, outgoing, pins)
+        self.assertEqual(repeated, nxt)
+        self.assertEqual(core.poll_items(nxt, repeated), ())
+
+    def test_two_pinned_channels_from_same_owner_connect(self):
+        channels = core.derive_channels(
+            {}, (SHARE, SECOND), (OUTGOING,), frozenset({PEER, SECOND.ref})
+        )
+        self.assertEqual(channels[PEER].status, Status.CONNECTED)
+        self.assertEqual(channels[SECOND.ref].status, Status.CONNECTED)
+
+    def test_two_first_contact_channels_from_same_owner_connect(self):
+        channels = core.derive_channels({}, (SHARE, SECOND), (OUTGOING,), frozenset())
+        self.assertEqual(channels[PEER].status, Status.CONNECTED)
+        self.assertEqual(channels[SECOND.ref].status, Status.CONNECTED)
+
     def test_same_data_type_for_two_owners(self):
         other = replace(SHARE, ref=OTHER, grant_id=GrantId("other-grant"))
-        channels = core.derive_channels({}, (SHARE, other), ())
+        channels = core.derive_channels({}, (SHARE, other), (), frozenset())
         self.assertEqual(set(channels), {PEER, OTHER})
         self.assertEqual(
             core.poll_items({}, channels),
@@ -78,21 +114,21 @@ class CoreTests(unittest.TestCase):
         later = replace(OUTGOING, data_type=DataType("Event/z"))
         unrelated = OutgoingShare(DataType("Event/other"), frozenset({OTHER.owner}))
         outgoing = (later, unrelated, OUTGOING)
-        channels = core.derive_channels({}, (SHARE,), outgoing)
+        channels = core.derive_channels({}, (SHARE,), outgoing, frozenset())
         self.assertEqual(channels[PEER].our_channels, (OUTGOING.data_type, later.data_type))
         subscribed = core.set_webhook(channels, (PEER,), True)
         self.assertFalse(channels[PEER].has_webhook)
         self.assertEqual(core.needs_webhook(subscribed), ())
         for grant, expected in ((SHARE.grant_id, True), (GrantId("replacement"), False)):
             with self.subTest(grant=grant):
-                nxt = core.derive_channels(subscribed, (replace(SHARE, grant_id=grant),), outgoing)
+                nxt = core.derive_channels(subscribed, (replace(SHARE, grant_id=grant),), outgoing, frozenset())
                 self.assertEqual(nxt[PEER].has_webhook, expected)
         self.assertEqual(core.set_webhook(subscribed, (PEER,), False), channels)
 
     def test_webhooks_to_create(self):
         other = replace(SHARE, ref=OTHER)
         waiting = replace(SHARE, ref=ChannelRef(UserId("waiting"), PEER.data_type))
-        channels = core.derive_channels({}, (SHARE, other, waiting), (OUTGOING,))
+        channels = core.derive_channels({}, (SHARE, other, waiting), (OUTGOING,), frozenset())
         channels = core.set_webhook(channels, (OTHER,), True)
         subs = (
             WebhookSub(WebhookId("owned"), "https://example.invalid/wake", PEER),
@@ -104,7 +140,7 @@ class CoreTests(unittest.TestCase):
         unrelated = ChannelRef(PEER.owner, DataType("Event/unrelated"))
         waiting = ChannelRef(UserId("waiting"), PEER.data_type)
         ended = ChannelRef(UserId("ended"), PEER.data_type)
-        connected = core.derive_channels({}, (SHARE,), (OUTGOING,))[PEER]
+        connected = core.derive_channels({}, (SHARE,), (OUTGOING,), frozenset())[PEER]
         channels = {
             PEER: connected,
             OTHER: connected,
@@ -140,7 +176,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(core.drop_answered(messages, own), (messages[1],))
 
     def test_initial_state_is_silent(self):
-        channels = core.derive_channels({}, (SHARE,), ())
+        channels = core.derive_channels({}, (SHARE,), (), frozenset())
         state = core.initial_state(UserId("me"), channels, NOW)
         self.assertEqual(state.our_userid, UserId("me"))
         self.assertTrue(state.baselined)

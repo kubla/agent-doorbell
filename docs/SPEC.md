@@ -63,7 +63,7 @@ done: fixture of that shape → exactly the 5.
 **B3 legacy ignored.** `MomentAnnotation/*` grants produce nothing: no state, wake, webhook, read. *src: user rule.*
 done: only-legacy fixture → empty state, zero `get-records`.
 
-**B4 status.** per peer channel, each poll: `wants_to_connect` (their share, no outgoing Event share to that user), `connected` (both), `ended` (was known, incoming share gone). *src: SKILL.md:36-40.*
+**B4 status.** a candidate is established if its exact owner and `Event/<uuid>` are pinned under `[[peers]]` or were `connected` in the previous poll. a candidate is `connected` if its owner can read an outgoing Event share and either the candidate is established or the owner has no established candidate. other candidates are `wants_to_connect`. a known channel whose incoming share is gone is `ended`. pin a new channel from an already connected owner to connect and subscribe to it. *src: SKILL.md:36-40.*
 done: table test over transitions.
 
 **B5 report requests, never accept.** first sight of a `grant_id` in `wants_to_connect` → one `connection_request` item. *src: SKILL.md:58-60; SCHED.md:23, 32.*

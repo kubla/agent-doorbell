@@ -85,7 +85,9 @@ def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:
 
         assert isinstance(incoming, Ok) and isinstance(outgoing, Ok)
         prev = state.channels if state is not None else {}
-        channels = core.derive_channels(prev, core.candidates(incoming.value, cfg.pins), outgoing.value)
+        channels = core.derive_channels(
+            prev, core.candidates(incoming.value, cfg.pins), outgoing.value, cfg.pins
+        )
         items = () if first else core.poll_items(prev, channels)
 
         reconcile_interval = timedelta(seconds=RECONCILE_S)
