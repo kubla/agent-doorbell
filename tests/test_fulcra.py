@@ -8,10 +8,10 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from agent_doorbell.fulcra import Fulcra, ListIncoming, WriteForbidden
+from agent_doorbell.fulcra import Fulcra, WriteForbidden
 from agent_doorbell.model import ChannelRef, DataType, Failed, Ok, Secret, UserId
 from agent_doorbell.proc import run_group
 
@@ -36,7 +36,15 @@ class FulcraTests(unittest.TestCase):
             "FAKE_MARKER": self.marker,
         }))
         self.cmd = (sys.executable, str(FAKE))
-        self.fulcra = Fulcra(self.cmd)
+        self.log = Mock()
+        self.fulcra = Fulcra(self.cmd, log=self.log)
+
+    def calls(self):
+        return [json.loads(line) for line in (self.scenario / "calls.jsonl").read_text().splitlines()]
+
+    def assert_single_retry(self, kind):
+        self.log.assert_called_once_with("fulcra_retry", call="ListIncoming", kind=kind)
+        self.assertEqual(self.calls(), [["share", "list-incoming"]] * 2)
 
     def test_wrapper_argv_and_allowlist(self):
         self.assertEqual(self.fulcra.list_incoming(), Ok(()))
@@ -50,10 +58,8 @@ class FulcraTests(unittest.TestCase):
             Ok(f"wh-{TYPE_UUID}"),
         )
 
-        calls = [
-            json.loads(line)
-            for line in (self.scenario / "calls.jsonl").read_text().splitlines()
-        ]
+        self.log.assert_not_called()
+        calls = self.calls()
         allowed = (
             ["share", "list-incoming"], ["share", "list-outgoing"],
             ["user-info"], ["webhook", "list"],
@@ -89,23 +95,33 @@ class FulcraTests(unittest.TestCase):
 
     def test_read_only_blocks_webhook_create(self):
         with self.assertRaises(WriteForbidden) as caught:
-            Fulcra(self.cmd, read_only=True).webhook_create(REF, URL, Secret(CANARY))
+            Fulcra(self.cmd, read_only=True, log=self.log).webhook_create(REF, URL, Secret(CANARY))
         self.assertTrue(CANARY not in str(caught.exception))
         self.assertFalse((self.scenario / "calls.jsonl").exists())
+        self.log.assert_not_called()
+
+    def test_exit_then_success(self):
+        (self.scenario / "fail_first").write_text("1")
+        self.assertEqual(self.fulcra.list_incoming(), Ok(()))
+        self.assert_single_retry("exit")
 
     def test_nonzero_exit(self):
-        (self.scenario / "mode").write_text("fail")
+        (self.scenario / "fail_first").write_text("2")
         self.assertEqual(self.fulcra.list_incoming(), Failed("exit", "ListIncoming exit 1"))
+        self.assert_single_retry("exit")
 
-    def test_exit_stderr_is_scrubbed_and_single_line(self):
+    def test_exit_after_timeout_returns_final_scrubbed_stderr(self):
+        (self.scenario / "hang_first").write_text("1")
         (self.scenario / "mode").write_text("fail")
         token = "Ab_-.=+/" * 5
         (self.scenario / "stderr").write_bytes(
             f"\nfailed at {URL}\n  {token}\tBearer abc123\r\nreason: ".encode() + b"\xff\n"
         )
-        self.assertEqual(self.fulcra.list_incoming(), Failed(
+        fulcra = Fulcra(self.cmd, attempt_timeout_s=0.3, log=self.log)
+        self.assertEqual(fulcra.list_incoming(), Failed(
             "exit", "ListIncoming exit 1", stderr="failed at <url> <redacted> <redacted> reason: �",
         ))
+        self.assert_single_retry("timeout")
 
     def test_webhook_failure_scrubs_secret_before_taking_tail(self):
         (self.scenario / "fail_on").write_text("webhook create\n")
@@ -115,19 +131,32 @@ class FulcraTests(unittest.TestCase):
         result = self.fulcra.webhook_create(REF, URL, Secret(CANARY))
         expected = ("early diagnostic <redacted>" + suffix)[-200:]
         self.assertEqual(result, Failed("exit", "WebhookCreate exit 1", stderr=expected))
+        self.log.assert_called_once_with("fulcra_retry", call="WebhookCreate", kind="exit")
 
     def test_missing_binary(self):
-        fulcra = Fulcra((str(self.scenario / "missing"),))
-        self.assertEqual(fulcra.list_incoming(), Failed("missing", "ListIncoming"))
+        fulcra = Fulcra((str(self.scenario / "missing"),), log=self.log)
+        with patch("agent_doorbell.fulcra.proc.run_group", wraps=run_group) as run:
+            self.assertEqual(fulcra.list_incoming(), Failed("missing", "ListIncoming"))
+        run.assert_called_once()
+        self.log.assert_not_called()
 
     def test_unparseable_output(self):
         (self.scenario / "incoming.jsonl").write_text("unparseable")
         self.assertEqual(self.fulcra.list_incoming(), Failed("parse", "ListIncoming"))
+        self.assertEqual(self.calls(), [["share", "list-incoming"]])
+        self.log.assert_not_called()
+
+    def test_timeout_then_success(self):
+        (self.scenario / "hang_first").write_text("1")
+        fulcra = Fulcra(self.cmd, attempt_timeout_s=0.3, log=self.log)
+        self.assertEqual(fulcra.list_incoming(), Ok(()))
+        self.assert_single_retry("timeout")
 
     def test_hang_times_out(self):
-        (self.scenario / "mode").write_text("hang")
-        fulcra = Fulcra(self.cmd, grace_s=0.2, timeouts={ListIncoming: 0.3})
+        (self.scenario / "hang_first").write_text("2")
+        fulcra = Fulcra(self.cmd, attempt_timeout_s=0.3, log=self.log)
         self.assertEqual(fulcra.list_incoming(), Failed("timeout", "ListIncoming"))
+        self.assert_single_retry("timeout")
 
     def test_timeout_drains_large_stderr(self):
         script = "import sys, time; sys.stderr.buffer.write(b'x' * 1048576); time.sleep(10)"
@@ -137,7 +166,7 @@ class FulcraTests(unittest.TestCase):
 
     def test_timeout_does_not_leave_grandchildren(self):
         (self.scenario / "mode").write_text("spawn-grandchild")
-        fulcra = Fulcra(self.cmd, grace_s=0.2, timeouts={ListIncoming: 0.3})
+        fulcra = Fulcra(self.cmd, grace_s=0.2, attempt_timeout_s=0.3)
         for iteration in range(50):
             with self.subTest(iteration=iteration):
                 self.assertEqual(fulcra.list_incoming(), Failed("timeout", "ListIncoming"))

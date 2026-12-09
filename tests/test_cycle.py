@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from agent_doorbell.cycle import Deps, run_cycle
-from agent_doorbell.fulcra import Fulcra, GetRecords
+from agent_doorbell.fulcra import Fulcra
 from agent_doorbell.model import ChannelRef, Config, Ok, Secret, Status
 from agent_doorbell.store import Store
 from agent_doorbell.wake import WakeResponse
@@ -263,7 +263,7 @@ class CycleTests(unittest.TestCase):
         send = Mock(return_value=Ok(WakeResponse(200, "")))
         deps = replace(self.deps("https://example.invalid/wake"), send=send)
         if kind == "timeout":
-            deps = replace(deps, fulcra=Fulcra(deps.cfg.fulcra_cmd, timeouts={GetRecords: 1.0}))
+            deps = replace(deps, fulcra=Fulcra(deps.cfg.fulcra_cmd, attempt_timeout_s=1.0))
         cursor = self.prepare_sweep(deps)
         for n in (1, 2, 3):
             self.records(event(n), {"id": f"message-{n}", "kind": "message"})

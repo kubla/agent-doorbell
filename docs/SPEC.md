@@ -101,7 +101,7 @@ done: kill mid-write leaves the old file intact.
 
 **B16 wake POST.** https only, tls verified, redirects not followed, 20s timeout, body per §6, headers per §6.2. 2xx = success; anything else logged (status only) and retried next cycle.
 
-**B17 hard timeouts, process group.** each fulcra call runs in its own session. on timeout, send SIGTERM to the group, allow 5s grace, send SIGKILL and reap. the timeout is 30s by default and 60s for `get-records`. poll failures follow B6 and sweep failures follow B13.
+**B17 hard timeouts, process group.** every fulcra call has an 8s timeout per attempt and runs each attempt in its own session (on timeout, send SIGTERM to the group, allow 5s grace, send SIGKILL and reap). on `exit` or `timeout`, log `fulcra_retry call=X kind=Y` and retry once immediately, with final poll and sweep failures following B6 and B13.
 done: fake cli spawning a grandchild and sleeping → after timeout no process of either survives; repeat 50× leaks 0.
 
 **B18 no overlap.** `flock(LOCK_EX|LOCK_NB)` on `lock` for each cycle; a second run exits 0 logging `skip_locked`.

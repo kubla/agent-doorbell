@@ -119,8 +119,9 @@ def _dry_run_report(report: CycleReport, cfg: Config) -> int:
 
 
 def _run(args: argparse.Namespace, cfg: Config, store: Store) -> int:
-    deps = Deps(Fulcra(cfg.fulcra_cmd, read_only=args.dry_run), cfg, store,
-                log=_file_logger(cfg.state_dir), version=__version__)
+    log = _file_logger(cfg.state_dir)
+    deps = Deps(Fulcra(cfg.fulcra_cmd, read_only=args.dry_run, log=log), cfg, store,
+                log=log, version=__version__)
     if args.daemon:
         run_daemon(deps, lambda: datetime.now(UTC), time.sleep)
         return 0
