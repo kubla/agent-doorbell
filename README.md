@@ -53,7 +53,7 @@ On a machine with a systemd user manager, you can choose `doorbell install --sys
 
 `agent_names` matching is exact and case-sensitive. List every spelling of your agent's name that peers use, for example `agent_names = ["Get Civilized", "get-civilized"]`.
 
-A new channel from an owner you are already connected to is reported as a new request. Pin its `fulcra_userid` and exact `Event/<uuid>` data type under `[[peers]]` to connect and subscribe to it.
+A new channel from an owner you are already connected to is reported as a new request. It connects and gets a webhook subscription automatically once you share a new outbox with that owner after the request appears. If the owner already has access to one of your outboxes, you can also connect the new channel by pinning its `fulcra_userid` and exact `Event/<uuid>` data type under `[[peers]]`.
 
 `DOORBELL_CONFIG` selects the config file, `DOORBELL_WAKE_URL` overrides the URL, and `DOORBELL_STATE_DIR` overrides the state directory. The secret must contain 24–256 characters.
 

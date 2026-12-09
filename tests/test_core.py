@@ -1,9 +1,11 @@
 import ast
+import json
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import product
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from agent_doorbell import core
 from agent_doorbell.model import (
@@ -24,6 +26,7 @@ from agent_doorbell.model import (
     WebhookId,
     WebhookSub,
 )
+from agent_doorbell.store import Store
 
 NOW = datetime(2026, 12, 8, tzinfo=UTC)
 PEER = ChannelRef(UserId("peer"), DataType("Event/shared"))
@@ -69,7 +72,7 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(core.needs_webhook(nxt), missing)
                 prev = nxt
 
-    def test_new_channel_from_connected_owner_requests_once_without_webhook(self):
+    def test_new_channel_from_connected_owner_connects_after_new_outbox(self):
         outgoing = (OUTGOING,)
         pins = frozenset()
         prev = core.set_webhook(core.derive_channels({}, (SHARE,), outgoing, pins), (PEER,), True)
@@ -78,6 +81,7 @@ class CoreTests(unittest.TestCase):
 
         self.assertEqual(nxt[PEER], prev[PEER])
         self.assertEqual(nxt[SECOND.ref].status, Status.WANTS_TO_CONNECT)
+        self.assertEqual(nxt[SECOND.ref].our_outboxes_at_request, (OUTGOING.data_type,))
         self.assertEqual(core.poll_items(prev, nxt), (
             ConnectionRequest(SECOND.grant_id, SECOND.datashare_id, SECOND.ref, SECOND.peer_name),
         ))
@@ -88,6 +92,49 @@ class CoreTests(unittest.TestCase):
         repeated = core.derive_channels(nxt, shares, outgoing, pins)
         self.assertEqual(repeated, nxt)
         self.assertEqual(core.poll_items(nxt, repeated), ())
+
+        new_outgoing = replace(OUTGOING, data_type=DataType("Event/ours-second"))
+        connected = core.derive_channels(repeated, shares, (*outgoing, new_outgoing), pins)
+        self.assertEqual(connected[SECOND.ref].status, Status.CONNECTED)
+        self.assertEqual(connected[SECOND.ref].our_outboxes_at_request, (OUTGOING.data_type,))
+        self.assertEqual(connected[PEER], replace(
+            prev[PEER], our_channels=(OUTGOING.data_type, new_outgoing.data_type),
+        ))
+        self.assertEqual(core.poll_items(repeated, connected), ())
+        self.assertEqual(core.needs_webhook(connected), (SECOND.ref,))
+
+    def test_legacy_request_snapshots_current_outboxes_on_next_poll(self):
+        pins = frozenset()
+        outgoing = (OUTGOING,)
+        shares = (SHARE, SECOND)
+        prev = core.derive_channels({}, (SHARE,), outgoing, pins)
+        waiting = core.derive_channels(prev, shares, outgoing, pins)
+        store = Store(Path(self.enterContext(TemporaryDirectory())))
+        store.save(core.initial_state(UserId("me"), waiting, NOW))
+        self.assertEqual(store.load().channels, waiting)
+        raw = json.loads(store.state_path.read_text())
+        for channel in raw["channels"].values():
+            del channel["our_outboxes_at_request"]
+        store.state_path.write_text(json.dumps(raw))
+
+        legacy = store.load().channels
+        self.assertIsNone(legacy[SECOND.ref].our_outboxes_at_request)
+        nxt = core.derive_channels(legacy, shares, outgoing, pins)
+        self.assertEqual(nxt, waiting)
+        self.assertEqual(core.poll_items(legacy, nxt), ())
+
+    def test_reappearing_channel_snapshots_current_outboxes(self):
+        pins = frozenset()
+        prev = core.derive_channels({}, (SHARE,), (OUTGOING,), pins)
+        waiting = core.derive_channels(prev, (SHARE, SECOND), (OUTGOING,), pins)
+        ended = core.derive_channels(waiting, (SHARE,), (OUTGOING,), pins)
+        new_outgoing = replace(OUTGOING, data_type=DataType("Event/ours-second"))
+
+        nxt = core.derive_channels(ended, (SHARE, SECOND), (OUTGOING, new_outgoing), pins)
+        self.assertEqual(nxt[SECOND.ref].status, Status.WANTS_TO_CONNECT)
+        self.assertEqual(
+            nxt[SECOND.ref].our_outboxes_at_request, (OUTGOING.data_type, new_outgoing.data_type)
+        )
 
     def test_two_pinned_channels_from_same_owner_connect(self):
         channels = core.derive_channels(

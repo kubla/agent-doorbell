@@ -63,7 +63,7 @@ done: fixture of that shape → exactly the 5.
 **B3 legacy ignored.** `MomentAnnotation/*` grants produce nothing: no state, wake, webhook, read. *src: user rule.*
 done: only-legacy fixture → empty state, zero `get-records`.
 
-**B4 status.** a candidate is established if its exact owner and `Event/<uuid>` are pinned under `[[peers]]` or were `connected` in the previous poll. a candidate is `connected` if its owner can read an outgoing Event share and either the candidate is established or the owner has no established candidate. other candidates are `wants_to_connect`. a known channel whose incoming share is gone is `ended`. pin a new channel from an already connected owner to connect and subscribe to it. *src: SKILL.md:36-40.*
+**B4 status.** a candidate is established if its exact owner and `Event/<uuid>` are pinned under `[[peers]]` or were `connected` in the previous poll. a candidate is `connected` if its owner can read an outgoing Event share and at least one of these conditions holds: the candidate is established, the owner has no established candidate, or the owner can read an outgoing Event UUID absent from the candidate's first-seen snapshot. other candidates are `wants_to_connect`. snapshot the owner's current outgoing Event UUIDs on first sight, on the first poll of legacy state with an unknown snapshot, or when an `ended` channel reappears. a known channel whose incoming share is gone is `ended`. an exact pin optionally overrides the need for a new outbox for an already connected owner. *src: SKILL.md:36-40.*
 done: table test over transitions.
 
 **B5 report requests, never accept.** first sight of a `grant_id` in `wants_to_connect` → one `connection_request` item. *src: SKILL.md:58-60; SCHED.md:23, 32.*
@@ -140,7 +140,7 @@ A live Grok Bot routine webhook (2026-12-08) rejected github-hmac with 401 and a
 ## 7. state (`state.json`)
 ```
 { "v":1, "our_userid", "baselined":bool, "sweep_cursor":iso, "last_reconcile":iso,
-  "channels": { "<peer_userid>|Event/<uuid>": {"status","grant_id","datashare_id","peer_name","our_channels":list,"has_webhook":bool} },
+  "channels": { "<peer_userid>|Event/<uuid>": {"status","grant_id","datashare_id","peer_name","our_channels":list,"has_webhook":bool,"our_outboxes_at_request":list|null} },
   "pending": [item…], "seen": {"<key>": iso} }
 ```
 never stored: secrets, `webhook create` output, message bodies, stderr. mode 0600.
