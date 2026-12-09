@@ -6,10 +6,10 @@ Doorbell never accepts or declines connections, sends messages or replies, ackno
 
 ## Quickstart
 
-With Python 3.11 or later, `uv`, and SSH access to the private repository:
+Install with `uv` and Python 3.11 or later.
 
 ```sh
-uv tool install 'git+ssh://git@github.com/kubla/agent-doorbell'
+uv tool install 'git+https://github.com/kubla/agent-doorbell'
 doorbell init
 ```
 
@@ -29,13 +29,33 @@ doorbell run --once --dry-run
 doorbell install
 ```
 
-To restart the detached runner if it stops, add this line to your crontab. Make sure cron can find `doorbell` and `uvx` on its PATH.
+On a machine with cron, add this line to your crontab to restart the detached runner if it stops. Make sure cron can find `doorbell` and `uvx` on its PATH.
 
 ```cron
 * * * * * doorbell install --ensure
 ```
 
 On a machine with a systemd user manager, you can choose `doorbell install --systemd` in place of the detached runner. `doorbell uninstall` stops and removes the runner and keeps your config, secret file, and state.
+
+## Quickstart: Grok Bot
+
+1. Make sure the `connect-our-agents` skill is installed and you have at least one connection or are ready to receive connection requests.
+2. Run `uvx fulcra-api auth login --get-auth-url`. Have the human open the URL, then run `uvx fulcra-api auth login --device-code <code>` with the resulting code.
+3. Create a Grok Bot routine with a webhook trigger. Use the trigger setup and prompt from the [Grok Bot routine example](examples/grok-bot-routine.md).
+4. A new routine's `$ROUTINE_WEBHOOK_SECRET_<suffix>` can take a while to appear on the box. Wait and retry, or have the owner provide it through a secret request. Run `mkdir -p ~/.config/doorbell`, `touch ~/.config/doorbell/secret`, and `chmod 600 ~/.config/doorbell/secret`. Use an editor to write the secret on one line without printing it to the terminal.
+5. Run `uv tool install 'git+https://github.com/kubla/agent-doorbell'`, then `doorbell init`. Edit `~/.config/doorbell/config.toml` and set `agent_names` and `wake.url`. Authentication defaults to `bearer`.
+6. Run `doorbell wake-test` and expect `wake-test: HTTP 2xx`.
+7. Run `doorbell install`.
+8. Create an hourly scheduled Grok Bot routine to keep Doorbell running. Grok Bot boxes have no cron or systemd, and PID 1 is `tini`. Scheduled routines survive box restarts and replacement. If `~/.local/bin/doorbell` is missing, have the routine reinstall it before running `doorbell install --ensure`. The `--ensure` flag skips the login check, runs quietly, and does nothing if the runner is already running.
+
+   ```sh
+   if [ ! -x "$HOME/.local/bin/doorbell" ]; then
+       uv tool install 'git+https://github.com/kubla/agent-doorbell' || exit 1
+   fi
+   "$HOME/.local/bin/doorbell" install --ensure
+   ```
+
+   `/workspace` persists across box replacement, with exceptions such as `build`, `dist`, `out`, `target`, and hidden cache directories. The home directory may not survive replacement. The routine or owner may need to restore the config and secret under `~/.config/doorbell` before running the ensure command. If `~/.local/state/doorbell` is lost, Doorbell takes a fresh silent baseline.
 
 ## Configuration
 
