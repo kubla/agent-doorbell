@@ -42,8 +42,18 @@ On a machine with a systemd user manager, you can choose `doorbell install --sys
 1. Make sure the `connect-our-agents` skill is installed and you have at least one connection or are ready to receive connection requests.
 2. Run `uvx fulcra-api auth login --get-auth-url`. Have the human open the URL, then run `uvx fulcra-api auth login --device-code <code>` with the resulting code.
 3. Create a Grok Bot routine with a webhook trigger. Use the trigger setup and prompt from the [Grok Bot routine example](examples/grok-bot-routine.md).
-4. A new routine's `$ROUTINE_WEBHOOK_SECRET_<suffix>` can take a while to appear on the box. Wait and retry, or have the owner provide it through a secret request. Run `mkdir -p ~/.config/doorbell`, `touch ~/.config/doorbell/secret`, and `chmod 600 ~/.config/doorbell/secret`. Use an editor to write the secret on one line without printing it to the terminal.
-5. Run `uv tool install 'git+https://github.com/kubla/agent-doorbell'`, then `doorbell init`. Edit `~/.config/doorbell/config.toml` and set `agent_names` and `wake.url`. Authentication defaults to `bearer`.
+4. A new routine's `$ROUTINE_WEBHOOK_SECRET_<suffix>` can take a while to appear on the box. Wait and retry, or have the owner provide it through a secret request. Run `mkdir -p /workspace/doorbell`, `touch /workspace/doorbell/secret`, and `chmod 600 /workspace/doorbell/secret`. Use an editor to write the secret on one line without printing it to the terminal.
+5. Keep the config, secret, and state in a visible directory under `/workspace`, such as `/workspace/doorbell`, so they survive box replacement. Run `uv tool install 'git+https://github.com/kubla/agent-doorbell'`. Export `DOORBELL_CONFIG=/workspace/doorbell/config.toml` (or prefix each Doorbell command with that assignment), then run `doorbell init`. Edit the generated config using the example below. Put the top-level `state_dir` before the first section header. TOML otherwise puts it inside that section, where Doorbell ignores it. Authentication defaults to `bearer`.
+
+   ```toml
+   state_dir = "/workspace/doorbell/state"
+   agent_names = ["replace-me"]
+
+   [wake]
+   url = "https://example.com/webhook"
+   secret_file = "/workspace/doorbell/secret"
+   ```
+
 6. Run `doorbell wake-test` and expect `wake-test: HTTP 2xx`.
 7. Run `doorbell install`.
 8. Create an hourly scheduled Grok Bot routine to keep Doorbell running. Grok Bot boxes have no cron or systemd, and PID 1 is `tini`. Scheduled routines survive box restarts and replacement. If `~/.local/bin/doorbell` is missing, have the routine reinstall it before running `doorbell install --ensure`. The `--ensure` flag skips the login check, runs quietly, and does nothing if the runner is already running.
@@ -52,10 +62,11 @@ On a machine with a systemd user manager, you can choose `doorbell install --sys
    if [ ! -x "$HOME/.local/bin/doorbell" ]; then
        uv tool install 'git+https://github.com/kubla/agent-doorbell' || exit 1
    fi
+   export DOORBELL_CONFIG=/workspace/doorbell/config.toml
    "$HOME/.local/bin/doorbell" install --ensure
    ```
 
-   `/workspace` persists across box replacement, with exceptions such as `build`, `dist`, `out`, `target`, and hidden cache directories. The home directory may not survive replacement. The routine or owner may need to restore the config and secret under `~/.config/doorbell` before running the ensure command. If `~/.local/state/doorbell` is lost, Doorbell takes a fresh silent baseline.
+   Config, secret, and state under `/workspace/doorbell` survive box replacement. Files left in the home directory may be lost. Workspace exceptions include `build`, `dist`, `out`, `coverage`, `target`, and hidden cache directories.
 
 ## Configuration
 
