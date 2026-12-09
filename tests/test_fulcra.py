@@ -12,7 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from agent_doorbell.fulcra import Fulcra, ListIncoming, WriteForbidden
-from agent_doorbell.model import ChannelRef, DataType, Failed, Ok, Secret, UserId
+from agent_doorbell.model import ChannelRef, DataType, DataUpdatesResult, Failed, Ok, Secret, UserId
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +42,7 @@ class FulcraTests(unittest.TestCase):
         self.assertEqual(self.fulcra.list_outgoing(), Ok(()))
         self.assertEqual(self.fulcra.user_info(), Ok(UserId("u-self")))
         self.assertEqual(self.fulcra.webhook_list(URL), Ok(()))
-        self.assertEqual(self.fulcra.data_updates(START, END), Ok({}))
+        self.assertEqual(self.fulcra.data_updates(START, END), Ok(DataUpdatesResult({}, ())))
         self.assertEqual(self.fulcra.get_records(REF, START, END), Ok(()))
         self.assertEqual(self.fulcra.get_own_records(DATA_TYPE, START, END), Ok(()))
         self.assertEqual(

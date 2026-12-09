@@ -38,13 +38,16 @@ def _sweep(
     deps: Deps, channels: Mapping[ChannelRef, ChannelState], cursor: datetime, now: datetime
 ) -> tuple[tuple[WakeItem, ...], datetime]:
     start, end = core.sweep_window(cursor, now)
-    updates = deps.fulcra.data_updates(start, end)
-    if isinstance(updates, Failed):
-        deps.log("sweep_failed", call=DataUpdates.__name__, kind=updates.kind)
+    result = deps.fulcra.data_updates(start, end)
+    if isinstance(result, Failed):
+        deps.log("sweep_failed", call=DataUpdates.__name__, kind=result.kind)
         return (), cursor
 
+    for owner, error in result.value.skipped:
+        deps.log("sweep_peer_skipped", owner=owner, reason=error)
+
     items: list[WakeItem] = []
-    for ref in core.channels_to_read(updates.value, channels):
+    for ref in core.channels_to_read(result.value.updates, channels):
         records = deps.fulcra.get_records(ref, start, end)
         if isinstance(records, Failed):
             deps.log("sweep_failed", call=GetRecords.__name__, kind=records.kind)
