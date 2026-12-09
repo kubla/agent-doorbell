@@ -135,7 +135,7 @@ always `Content-Type: application/json`, `User-Agent: agent-doorbell/<v>`. then 
 - `bearer` (default): `Authorization: Bearer <secret>`.
 - `github-hmac` (optional): `X-Hub-Signature-256: sha256=<hex HMAC_SHA256(secret_utf8, raw_body)>`.
 
-Grok Bot routine webhooks require bearer authentication. fulcra's own signing scheme is unknown [?] and unneeded: doorbell never verifies fulcra deliveries.
+A live Grok Bot routine webhook (2026-12-08) rejected github-hmac with 401 and accepted bearer, so bearer is the default. fulcra's own signing scheme is unknown [?] and unneeded: doorbell never verifies fulcra deliveries.
 
 ## 7. state (`state.json`)
 ```
