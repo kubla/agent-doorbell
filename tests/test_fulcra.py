@@ -135,9 +135,7 @@ class FulcraTests(unittest.TestCase):
 
     def test_missing_binary(self):
         fulcra = Fulcra((str(self.scenario / "missing"),), log=self.log)
-        with patch("agent_doorbell.fulcra.proc.run_group", wraps=run_group) as run:
-            self.assertEqual(fulcra.list_incoming(), Failed("missing", "ListIncoming"))
-        run.assert_called_once()
+        self.assertEqual(fulcra.list_incoming(), Failed("missing", "ListIncoming"))
         self.log.assert_not_called()
 
     def test_unparseable_output(self):

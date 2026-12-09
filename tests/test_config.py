@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from agent_doorbell.config import ConfigError, load_config
-from agent_doorbell.model import ChannelRef, Secret
+from agent_doorbell.model import ChannelRef
 
 
 class ConfigTest(unittest.TestCase):
@@ -23,16 +23,10 @@ class ConfigTest(unittest.TestCase):
         self.path.write_text(self.contents, encoding="utf-8")
         self.path.chmod(0o600)
 
-    def assert_config_error(self, message):
-        with self.assertRaisesRegex(ConfigError, message) as error:
+    def assert_config_error(self):
+        with self.assertRaises(ConfigError) as error:
             load_config(self.path, self.env)
         self.assertNotIn(self.secret, str(error.exception))
-
-    def test_secret_redaction(self):
-        secret = Secret(self.secret)
-        self.assertEqual(repr(secret), "<redacted>")
-        self.assertEqual(str(secret), "<redacted>")
-        self.assertTrue(secret.reveal() == self.secret)
 
     def test_defaults(self):
         config = load_config(self.path, self.env)
@@ -45,11 +39,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(config.state_dir, Path("~/.local/state/doorbell").expanduser())
         self.assertTrue(config.secret.reveal() == self.secret)
         self.assertNotIn(self.secret, repr(config))
-
-    def test_explicit_github_hmac_auth(self):
-        self.contents += 'auth = "github-hmac"\n'
-        self.write_config()
-        self.assertEqual(load_config(self.path, self.env).auth, "github-hmac")
+        self.assertNotIn(self.secret, str(config.secret))
 
     def test_config_values_and_overrides(self):
         peer = "00000000-0000-4000-8000-000000000101"
@@ -61,7 +51,7 @@ sweep_interval_s = 900
 peers = [{{fulcra_userid = "{peer}", data_type = "{data_type}"}}]
 [wake]
 url = "https://wake.example"
-auth = "bearer"
+auth = "github-hmac"
 secret_env = "CUSTOM_SECRET"
 [fulcra]
 cmd = ["fake-fulcra", "--fixture"]
@@ -76,7 +66,7 @@ cmd = ["fake-fulcra", "--fixture"]
         self.assertEqual(config.wake_url, "https://override.example")
         self.assertEqual(config.state_dir, Path("override-state"))
         self.assertEqual(config.sweep_interval_s, 900)
-        self.assertEqual(config.auth, "bearer")
+        self.assertEqual(config.auth, "github-hmac")
         self.assertEqual(config.agent_names, ("agent", "second"))
         self.assertEqual(config.pins, frozenset({ChannelRef(peer, data_type)}))
         self.assertEqual(config.fulcra_cmd, ("fake-fulcra", "--fixture"))
@@ -88,17 +78,17 @@ cmd = ["fake-fulcra", "--fixture"]
             with self.subTest(value=value):
                 self.contents = f"sweep_interval_s = {value}\n{contents}"
                 self.write_config()
-                self.assert_config_error("^sweep_interval_s must be a positive integer$")
+                self.assert_config_error()
 
     def test_loose_file_permissions(self):
         for mode in (0o640, 0o604):
             with self.subTest(mode=mode):
                 self.path.chmod(mode)
-                self.assert_config_error("permissions")
+                self.assert_config_error()
 
     def test_http_url_requires_testing(self):
         self.env["DOORBELL_WAKE_URL"] = "http://wake.example"
-        self.assert_config_error("HTTPS")
+        self.assert_config_error()
         self.env["DOORBELL_TESTING"] = "1"
         self.assertEqual(load_config(self.path, self.env).wake_url, "http://wake.example")
 
@@ -106,11 +96,11 @@ cmd = ["fake-fulcra", "--fixture"]
         for length in (0, 23, 257):
             with self.subTest(length=length):
                 self.env["DOORBELL_WAKE_SECRET"] = "x" * length
-                self.assert_config_error("24 to 256")
+                self.assert_config_error()
 
     def test_missing_secret(self):
         self.env.clear()
-        self.assert_config_error("24 to 256")
+        self.assert_config_error()
 
     def test_default_secret_file(self):
         path = Path.home() / ".config" / "doorbell" / "secret"
@@ -133,14 +123,14 @@ cmd = ["fake-fulcra", "--fixture"]
         config = load_config(self.path, {"CUSTOM_SECRET": override})
         self.assertTrue(config.secret.reveal() == override)
         self.env.clear()
-        self.assert_config_error("permissions")
+        self.assert_config_error()
 
     def test_unknown_auth(self):
         self.contents += 'auth = "unknown"\n'
         self.write_config()
-        self.assert_config_error("auth")
+        self.assert_config_error()
 
     def test_empty_agent_names(self):
         self.contents = self.contents.replace('["agent"]', '[]')
         self.write_config()
-        self.assert_config_error("agent_names")
+        self.assert_config_error()

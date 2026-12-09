@@ -1,11 +1,12 @@
+import io
 import json
-import os
 import shlex
 import stat
 import subprocess
 import sys
 import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -129,11 +130,11 @@ WantedBy=default.target
 """)
 
     def test_systemd_offline(self):
-        with patch("agent_doorbell.install.subprocess.run") as run, \
-                patch("builtins.print") as output:
+        output = io.StringIO()
+        with patch("agent_doorbell.install.subprocess.run") as run, redirect_stdout(output):
             run.return_value.stdout = "offline\n"
             self.assertEqual(install_systemd(), 1)
         run.assert_called_once_with(
             ("systemctl", "--user", "is-system-running"), capture_output=True, text=True,
         )
-        output.assert_called_once_with("systemd user runner unavailable")
+        self.assertEqual(output.getvalue(), "systemd user runner unavailable\n")

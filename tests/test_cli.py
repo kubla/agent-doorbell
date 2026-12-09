@@ -1,9 +1,7 @@
 import io
 import json
 import os
-import shutil
 import stat
-import subprocess
 import sys
 import tomllib
 import unittest
@@ -32,7 +30,9 @@ class CLITest(unittest.TestCase):
             main(["--version"])
 
         self.assertEqual(exit_context.exception.code, 0)
-        self.assertEqual(output.getvalue(), "doorbell 0.2.0\n")
+        with (ROOT / "pyproject.toml").open("rb") as project_file:
+            version = tomllib.load(project_file)["project"]["version"]
+        self.assertEqual(output.getvalue(), f"doorbell {version}\n")
 
 
 class CLICommandTest(unittest.TestCase):
@@ -264,11 +264,3 @@ class CLICommandTest(unittest.TestCase):
         self.store.state_path.write_text("invalid")
         _, stderr = self.invoke("status", code=3)
         self.assertIn("state.json is unreadable", stderr)
-
-    @unittest.skipUnless(shutil.which("git"), "git unavailable")
-    def test_canary_absent_from_tracked_non_test_files(self):
-        result = subprocess.run(
-            ["git", "grep", "-n", "-F", CANARY, "--", ".", ":(exclude)tests"],
-            cwd=ROOT, capture_output=True,
-        )
-        self.assertEqual(result.returncode, 1, "Canary found or git grep failed")

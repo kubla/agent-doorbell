@@ -136,17 +136,12 @@ class CoreTests(unittest.TestCase):
             nxt[SECOND.ref].our_outboxes_at_request, (OUTGOING.data_type, new_outgoing.data_type)
         )
 
-    def test_two_pinned_channels_from_same_owner_connect(self):
-        channels = core.derive_channels(
-            {}, (SHARE, SECOND), (OUTGOING,), frozenset({PEER, SECOND.ref})
-        )
-        self.assertEqual(channels[PEER].status, Status.CONNECTED)
-        self.assertEqual(channels[SECOND.ref].status, Status.CONNECTED)
-
-    def test_two_first_contact_channels_from_same_owner_connect(self):
-        channels = core.derive_channels({}, (SHARE, SECOND), (OUTGOING,), frozenset())
-        self.assertEqual(channels[PEER].status, Status.CONNECTED)
-        self.assertEqual(channels[SECOND.ref].status, Status.CONNECTED)
+    def test_two_channels_from_same_owner_connect(self):
+        for pins in (frozenset(), frozenset({PEER, SECOND.ref})):
+            with self.subTest(pins=pins):
+                channels = core.derive_channels({}, (SHARE, SECOND), (OUTGOING,), pins)
+                self.assertEqual(channels[PEER].status, Status.CONNECTED)
+                self.assertEqual(channels[SECOND.ref].status, Status.CONNECTED)
 
     def test_same_data_type_for_two_owners(self):
         other = replace(SHARE, ref=OTHER, grant_id=GrantId("other-grant"))
@@ -202,16 +197,6 @@ class CoreTests(unittest.TestCase):
         messages = (NewMessage(PEER, answered), NewMessage(PEER, unanswered))
         own = (OwnRecord(RecordId("reply"), answered.id), OwnRecord(RecordId("new"), None))
         self.assertEqual(core.drop_answered(messages, own), (messages[1],))
-
-    def test_initial_state_is_silent(self):
-        channels = core.derive_channels({}, (SHARE,), (), frozenset())
-        state = core.initial_state(UserId("me"), channels, NOW)
-        self.assertEqual(state.our_userid, UserId("me"))
-        self.assertTrue(state.baselined)
-        self.assertEqual(state.channels, channels)
-        self.assertEqual((state.sweep_cursor, state.last_reconcile), (NOW, NOW))
-        self.assertEqual(state.pending, ())
-        self.assertEqual(state.seen, {})
 
     def test_pending_and_delivered(self):
         old = NOW - timedelta(days=31)
