@@ -14,6 +14,13 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .model import ConnectionEnded, ConnectionRequest, Failed, NewMessage, Ok, Result, Secret, UserId, WakeItem
 
 
+def mask_url(url: str) -> str:
+    parts = urlsplit(url)
+    host = parts.netloc.rsplit("@", 1)[-1]
+    suffix = "/…redacted" if parts.path or parts.query else ""
+    return f"{parts.scheme}://{host}{suffix}"
+
+
 def _timestamp(value: datetime) -> str:
     return value.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 

@@ -111,20 +111,25 @@ class CLICommandTest(unittest.TestCase):
         self.assertEqual(self.config.stat().st_mtime_ns, before.st_mtime_ns)
 
     def test_first_dry_run_prints_redacted_plan_without_writes(self):
-        self.configure()
+        wake_url = "https://wake.example/automations/webhook/abc-123"
+        self.configure(wake_url)
         self.incoming()
         (self.scenario / "outgoing.jsonl").write_text(json.dumps({
             "fulcra_data_types": ["Event/00000000-0000-4000-8000-000000000002"],
             "permissions": [{"allowed_fulcra_userid": "peer-1"}],
         }) + "\n")
-        stdout, _ = self.invoke("run", "--once", "--dry-run")
+        stdout, stderr = self.invoke("run", "--once", "--dry-run")
         self.assertIn(f"connected\tPeer One\tpeer-1\t{CHANNEL}\tno\n", stdout)
         self.assertIn(
-            f"fulcra-api webhook create --event record.write --url {WAKE_URL} "
-            f"--secret <redacted> --arguments "
+            "fulcra-api webhook create --event record.write --url https://wake.example/…redacted "
+            "--secret <redacted> --arguments "
             + json.dumps({"fulcra_userid": "peer-1", "data_types": [CHANNEL]}),
             stdout,
         )
+        for output in (stdout, stderr):
+            self.assertNotIn(wake_url, output)
+            self.assertNotIn("abc-123", output)
+            self.assertNotIn(CANARY, output)
         self.assertTrue(stdout.endswith("no wake\nwould_wake: no\n"))
         self.assertFalse(self.store.state_path.exists())
         self.assertFalse(self.store.heartbeat_path.exists())

@@ -106,7 +106,7 @@ def _dry_run_report(report: CycleReport, cfg: Config) -> int:
         print(channel.status, channel.peer_name, ref.owner, ref.data_type, webhook, sep="\t")
     for ref in report.planned_creates:
         arguments = json.dumps({"fulcra_userid": ref.owner, "data_types": [ref.data_type]})
-        print(f"fulcra-api webhook create --event record.write --url {cfg.wake_url} "
+        print(f"fulcra-api webhook create --event record.write --url {wake.mask_url(cfg.wake_url)} "
               f"--secret <redacted> --arguments {arguments}")
     if report.wake_body is None:
         print("no wake")

@@ -10,7 +10,7 @@ from agent_doorbell.model import (
     ChannelRef, ConnectionEnded, ConnectionRequest, DataType, Failed, GrantId,
     Kind, NewMessage, Ok, Record, RecordId, Secret, UserId,
 )
-from agent_doorbell.wake import WakeResponse, build_body, build_test_body, headers, scrub_response, send
+from agent_doorbell.wake import WakeResponse, build_body, build_test_body, headers, mask_url, scrub_response, send
 
 from .fakes.receiver import Receiver
 
@@ -28,6 +28,19 @@ ENVELOPE = {
     ),
 }
 BASE_HEADERS = {"Content-Type": "application/json", "User-Agent": "agent-doorbell/0.1.0"}
+
+
+class MaskUrlTests(unittest.TestCase):
+    def test_mask_url(self):
+        for url, expected in (
+            ("https://wake.example/automations/webhook/abc-123", "https://wake.example/…redacted"),
+            ("https://wake.example", "https://wake.example"),
+            ("https://wake.example:8443/wake", "https://wake.example:8443/…redacted"),
+            ("https://wake.example?id=abc-123", "https://wake.example/…redacted"),
+            ("https://user:token@[::1]:8443/wake", "https://[::1]:8443/…redacted"),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(mask_url(url), expected)
 
 
 class BodyTests(unittest.TestCase):
