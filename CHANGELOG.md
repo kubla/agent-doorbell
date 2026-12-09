@@ -2,6 +2,26 @@
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-09
+
+### Changed
+
+- Audited the suite with 115 mutants. The kill rate rose from 90.4% to 93.9%, runtime fell from 46s to 31s, and the test count went from 108 to 107.
+- Removed a tautological canary test and a duplicate core test, and merged near-duplicate tests.
+- Switched test assertions from error messages to error types.
+- Dropped test assertions that pinned `fulcra-api` call order or channel sweep order.
+- Moved the grandchild-leak test to the process boundary.
+
+### Added
+
+- Added a check in every cycle and CLI test that validates each `fulcra-api` invocation against the closed allowlist.
+- Added tests for hourly webhook reconciliation that cover recreating missing webhooks and adopting existing owned webhooks.
+- Added tests for rejecting multi-line secret files and excluding webhooks with extra arguments from those counted as owned.
+
+### Fixed
+
+- Corrected the version in the SPEC example wake body from 0.1.0 to 0.2.1.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

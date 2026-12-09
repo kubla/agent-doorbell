@@ -15,6 +15,7 @@ from agent_doorbell.fulcra import Fulcra
 from agent_doorbell.model import ChannelRef, Config, Ok, Secret, Status
 from agent_doorbell.store import Store
 from agent_doorbell.wake import WakeResponse
+from tests.fakes.allowlist import assert_allowlisted
 from tests.fakes.receiver import Receiver
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +39,7 @@ class CycleTests(unittest.TestCase):
             "no_proxy": "127.0.0.1",
         }))
         self.addCleanup(self.check_canary)
+        self.addCleanup(lambda: assert_allowlisted(self, self.calls()))
         self.jsonl("outgoing.jsonl", *(
             {"fulcra_data_types": [event(10 + n)], "permissions": [
                 {"allowed_fulcra_userid": f"peer-{n}"},
@@ -101,6 +103,14 @@ class CycleTests(unittest.TestCase):
         path = self.scenario / "calls.jsonl"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    def owned_webhooks(self, url, *numbers):
+        self.jsonl("webhooks.jsonl", *(
+            {"id": f"wh-{n}", "fulcra_userid": "u-self", "url": url, "event": "record.write",
+             "arguments": {"fulcra_userid": f"peer-{n}", "data_types": [event(n)]},
+             "delivery_format": "json"}
+            for n in numbers
+        ))
+
     def baseline(self, deps):
         return self.run_checked_cycle(deps, NOW)
 
@@ -131,6 +141,42 @@ class CycleTests(unittest.TestCase):
             [Status.CONNECTED] * 3 + [Status.WANTS_TO_CONNECT],
         )
 
+    def test_hourly_reconcile_recreates_missing_webhook(self):
+        deps = replace(self.deps("https://wake.example", sweep_interval_s=7200), send=Mock())
+        self.baseline(deps)
+        self.owned_webhooks(deps.cfg.wake_url, 1, 2)
+
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=59))
+        calls = self.calls()[call_count:]
+        self.assertFalse(any(call[:2] in (["webhook", "list"], ["webhook", "create"]) for call in calls))
+
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=60))
+        calls = self.calls()[call_count:]
+        self.assertEqual(calls.count(["webhook", "list"]), 1)
+        creates = [json.loads(call[-1]) for call in calls if call[:2] == ["webhook", "create"]]
+        self.assertEqual(creates, [{"fulcra_userid": "peer-3", "data_types": [event(3)]}])
+        channels = self.store.load().channels
+        for n in (1, 2, 3):
+            self.assertTrue(channels[ChannelRef(f"peer-{n}", event(n))].has_webhook)
+
+    def test_reconcile_adopts_existing_owned_webhook(self):
+        deps = replace(self.deps("https://wake.example", sweep_interval_s=7200), send=Mock())
+        self.baseline(deps)
+        state = self.store.load()
+        peer = ChannelRef("peer-1", event(1))
+        channels = dict(state.channels)
+        channels[peer] = replace(channels[peer], has_webhook=False)
+        self.store.save(replace(state, channels=channels))
+        self.owned_webhooks(deps.cfg.wake_url, 1, 2, 3)
+
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=60))
+        self.assertTrue(self.store.load().channels[peer].has_webhook)
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=61))
+        self.assertFalse(any(call[:2] == ["webhook", "create"] for call in self.calls()[call_count:]))
+
     def test_new_request_wakes_once_with_signature(self):
         receiver = self.receiver()
         deps = self.deps(receiver.url, sweep_interval_s=900)
@@ -147,7 +193,7 @@ class CycleTests(unittest.TestCase):
         call_count = len(self.calls())
         self.run_checked_cycle(deps, NOW + timedelta(minutes=2))
         self.assertEqual(len(receiver.requests), 1)
-        self.assertEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
+        self.assertCountEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
 
     def test_new_channel_from_connected_owner_subscribes_after_share_back(self):
         self.check_new_channel_from_connected_owner(pin=False)
@@ -202,7 +248,7 @@ class CycleTests(unittest.TestCase):
         call_count = len(self.calls())
         self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
         window = ["2026-12-08T13:30:00Z", "2026-12-08T14:01:00Z"]
-        self.assertEqual(self.calls()[call_count:], [
+        self.assertCountEqual(self.calls()[call_count:], [
             ["share", "list-incoming"], ["share", "list-outgoing"],
             ["get-records", event(3), *window, "--user-id", "peer-3"],
             ["get-records", event(2), *window, "--user-id", "peer-2"],
@@ -277,7 +323,9 @@ class CycleTests(unittest.TestCase):
 
         send.assert_called_once()
         _, body, _ = send.call_args.args
-        self.assertEqual([item["record_id"] for item in json.loads(body)["items"]], ["message-1", "message-3"])
+        self.assertCountEqual(
+            [item["record_id"] for item in json.loads(body)["items"]], ["message-1", "message-3"]
+        )
         self.assertEqual([log for log in self.logs if log[0] == "sweep_failed"], [("sweep_failed", fields)])
         self.assertFalse(any(event == "sweep_ok" for event, _ in self.logs))
         self.assertEqual(self.store.load().sweep_cursor, cursor)
@@ -323,7 +371,7 @@ class CycleTests(unittest.TestCase):
         self.assertEqual([fields for event, fields in self.logs if event == "sweep_ok"],
                          [{"channels": 3, "records": 6, "ms": 3125}])
         window = ["2026-12-08T13:10:00Z", "2026-12-08T14:00:00Z"]
-        self.assertEqual(self.calls()[call_count:], [
+        self.assertCountEqual(self.calls()[call_count:], [
             ["share", "list-incoming"], ["share", "list-outgoing"],
             ["get-records", event(1), *window, "--user-id", "peer-1"],
             ["get-records", event(11), *window],
@@ -341,8 +389,10 @@ class CycleTests(unittest.TestCase):
         result = self.run_checked_cycle(deps, NOW)
 
         self.assertIsNone(result.wake_status)
-        self.assertEqual([call[1] for call in self.calls() if call[0] == "get-records"],
-                         [event(1), event(2), event(3)])
+        self.assertCountEqual(
+            [call[1] for call in self.calls() if call[0] == "get-records"],
+            [event(1), event(2), event(3)],
+        )
         self.assertEqual(self.store.load().sweep_cursor, NOW)
 
     def test_sweep_with_no_connected_channels_advances_cursor(self):
@@ -351,7 +401,7 @@ class CycleTests(unittest.TestCase):
         self.prepare_sweep(deps)
         call_count = len(self.calls())
         self.run_checked_cycle(deps, NOW)
-        self.assertEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
+        self.assertCountEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
         self.assertEqual([fields for event, fields in self.logs if event == "sweep_ok"],
                          [{"channels": 0, "records": 0, "ms": 250}])
         self.assertEqual(self.store.load().sweep_cursor, NOW)
