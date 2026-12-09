@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- Docs: add Grok Bot quickstart; switch install URLs to https.
 - Skip and log Fulcra peers that return an error without data types so the sweep can process other updates.
 - Report additional channels from an already connected Fulcra owner as new requests and subscribe after a new outbox is shared back, with an optional exact channel pin override.
 - Make the message sweep interval configurable with `sweep_interval_s`, defaulting to 60 seconds.

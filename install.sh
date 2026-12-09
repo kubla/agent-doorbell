@@ -6,5 +6,5 @@ if ! command -v uv >/dev/null 2>&1; then
     exit 1
 fi
 
-uv tool install --force git+ssh://git@github.com/kubla/agent-doorbell
+uv tool install --force git+https://github.com/kubla/agent-doorbell
 doorbell install "$@"
