@@ -147,6 +147,7 @@ class Config:
     pins: frozenset[ChannelRef]
     fulcra_cmd: tuple[str, ...]
     state_dir: Path
+    sweep_interval_s: int
 
 
 T = TypeVar("T")

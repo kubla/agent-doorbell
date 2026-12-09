@@ -10,7 +10,6 @@ from .model import ChannelRef, ChannelState, Config, Failed, Ok, OwnRecord, Resu
 from .store import Store
 
 POLL_S = 60
-SWEEP_S = 900
 RECONCILE_S = 3600
 
 
@@ -120,7 +119,7 @@ def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:
             state = replace(core.initial_state(user.value, channels, now), last_reconcile=last_reconcile)
         else:
             cursor = state.sweep_cursor
-            if now - cursor >= timedelta(seconds=SWEEP_S):
+            if now - cursor >= timedelta(seconds=cfg.sweep_interval_s):
                 sweep_items, cursor = _sweep(deps, channels, cursor, now)
                 items += sweep_items
             state = replace(state, channels=channels, last_reconcile=last_reconcile, sweep_cursor=cursor)
