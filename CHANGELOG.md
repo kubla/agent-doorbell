@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- wake-test prints the response body and an auth hint on failure.
 - Default wake auth is now bearer; github-hmac remains supported.
 - License: Apache-2.0.
 - Detect Fulcra connection requests, ended connections, and new messages.

@@ -22,6 +22,8 @@ chmod 600 ~/.config/doorbell/secret
 
 If Fulcra CLI login is needed, run `uvx fulcra-api auth login --get-auth-url`, open the URL, and run `uvx fulcra-api auth login --device-code <code>` with the resulting code.
 
+Before going live, run `doorbell wake-test` and expect `wake-test: HTTP 2xx`. On 401, check `wake.auth` and the secret. The response body can help explain the failure.
+
 ```sh
 doorbell run --once --dry-run
 doorbell install

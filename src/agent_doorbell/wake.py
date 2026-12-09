@@ -1,7 +1,9 @@
 import hmac
 import json
 import os
+import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.client import HTTPException
 from typing import Literal
@@ -82,17 +84,33 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def send(url: str, body: bytes, hdrs: Mapping[str, str], timeout: float = 20) -> Result[int]:
+@dataclass(frozen=True)
+class WakeResponse:
+    status: int
+    body: str
+
+
+def scrub_response(body: str, url: str, secret: Secret) -> str:
+    parts = urlsplit(url)
+    values = sorted(filter(None, (url, secret.reveal(), parts.hostname, parts.path if len(parts.path) > 1 else None)),
+                    key=len, reverse=True)
+    if not values:
+        return body
+    return re.sub("|".join(map(re.escape, values)), "<redacted>", body)
+
+
+def send(url: str, body: bytes, hdrs: Mapping[str, str], timeout: float = 20) -> Result[WakeResponse]:
     """POST the wake under the transport rules in B16."""
     try:
         scheme = urlsplit(url).scheme
         if scheme != "https" and not (scheme == "http" and os.environ.get("DOORBELL_TESTING") == "1"):
             return Failed("exit", "HTTPS required")
         request = Request(url, data=body, headers=dict(hdrs), method="POST")
-        with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
-            return Ok(response.status)
-    except HTTPError as exc:
-        with exc:
-            return Ok(exc.code)
+        try:
+            response = build_opener(_NoRedirect()).open(request, timeout=timeout)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            return Ok(WakeResponse(response.status, response.read(2000).decode("utf-8", errors="replace")))
     except (OSError, HTTPException, ValueError) as exc:
         return Failed("exit", type(exc).__name__)

@@ -162,7 +162,7 @@ class CLICommandTest(unittest.TestCase):
         self.invoke("status", code=2)
 
     def test_wake_test_reports_http_status(self):
-        with Receiver([204, 500]) as receiver:
+        with Receiver([204, 500], bodies=[b"", b"server error"]) as receiver:
             self.configure(receiver.url)
             stdout, _ = self.invoke("wake-test")
             self.assertEqual(stdout, "wake-test: HTTP 204\n")
@@ -170,10 +170,42 @@ class CLICommandTest(unittest.TestCase):
             self.invoke("run", "--once")
             calls = self.calls()
             stdout, _ = self.invoke("wake-test", code=1)
-            self.assertEqual(stdout, "wake-test: HTTP 500\n")
+            self.assertEqual(stdout, "wake-test: HTTP 500\nresponse: server error\n")
             self.assertEqual(self.calls(), calls)
         for _, body in receiver.requests:
             self.assertIs(json.loads(body)["test"], True)
+
+    def test_wake_test_reports_auth_failure(self):
+        self.configure()
+        body = '{"error": "invalid signature"}'
+        for status in (401, 403):
+            with self.subTest(status=status), Receiver([status], bodies=[body.encode()]) as receiver:
+                os.environ["DOORBELL_WAKE_URL"] = receiver.url
+                stdout, _ = self.invoke("wake-test", code=1)
+                self.assertEqual(
+                    stdout,
+                    f"wake-test: HTTP {status}\nresponse: {body}\n"
+                    "hint: check [wake] auth (bearer vs github-hmac) and the secret\n",
+                )
+
+    def test_wake_test_redacts_echoed_url_and_secret(self):
+        bodies = []
+        with Receiver([500], bodies=bodies) as receiver:
+            bodies.append(f"{receiver.url}  {CANARY}\n127.0.0.1 /wake".encode())
+            self.configure(receiver.url)
+            stdout, stderr = self.invoke("wake-test", code=1)
+            self.assertNotIn(receiver.url, stdout + stderr)
+            self.assertNotIn(CANARY, stdout + stderr)
+            self.assertEqual(
+                stdout, "wake-test: HTTP 500\nresponse: <redacted>  <redacted>\n"
+                "<redacted> <redacted>\n",
+            )
+
+    def test_wake_test_truncates_stripped_response(self):
+        with Receiver([500], bodies=[b" \n" + "é".encode() * 501 + b" \t"]) as receiver:
+            self.configure(receiver.url)
+            stdout, _ = self.invoke("wake-test", code=1)
+            self.assertEqual(stdout, "wake-test: HTTP 500\nresponse: " + "é" * 500 + "\n")
 
     def test_failed_cycle_logs_and_rotates(self):
         self.configure()

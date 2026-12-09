@@ -164,8 +164,15 @@ def _wake_test(cfg: Config, store: Store) -> int:
     if isinstance(result, Failed):
         print("wake-test: request failed")
         return 1
-    print(f"wake-test: HTTP {result.value}")
-    return 0 if 200 <= result.value < 300 else 1
+    response = result.value
+    print(f"wake-test: HTTP {response.status}")
+    if 200 <= response.status < 300:
+        return 0
+    detail = wake.scrub_response(response.body, cfg.wake_url, cfg.secret).strip()[:500]
+    print(f"response: {detail}")
+    if response.status in (401, 403):
+        print("hint: check [wake] auth (bearer vs github-hmac) and the secret")
+    return 1
 
 
 def main(argv=None) -> int:

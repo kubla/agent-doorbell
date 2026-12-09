@@ -10,7 +10,7 @@ from agent_doorbell.model import (
     ChannelRef, ConnectionEnded, ConnectionRequest, DataType, Failed, GrantId,
     Kind, NewMessage, Ok, Record, RecordId, Secret, UserId,
 )
-from agent_doorbell.wake import build_body, build_test_body, headers, send
+from agent_doorbell.wake import WakeResponse, build_body, build_test_body, headers, scrub_response, send
 
 from .fakes.receiver import Receiver
 
@@ -83,6 +83,24 @@ class HeaderTests(unittest.TestCase):
         })
 
 
+class ScrubResponseTests(unittest.TestCase):
+    def test_replaces_all_literal_values(self):
+        url = "https://example.invalid/hook?key=value"
+        secret = Secret("secret.*")
+        self.assertEqual(
+            scrub_response(
+                f"{url} example.invalid /hook secret.* secret.* exampleXinvalid secretA", url, secret,
+            ),
+            "<redacted> <redacted> <redacted> <redacted> <redacted> exampleXinvalid secretA",
+        )
+
+    def test_ignores_empty_path(self):
+        self.assertEqual(
+            scrub_response(" bad  request\n", "https://example.invalid", Secret("secret")),
+            " bad  request\n",
+        )
+
+
 class SendTests(unittest.TestCase):
     def setUp(self):
         env = patch.dict(os.environ, {"DOORBELL_TESTING": "1", "no_proxy": "127.0.0.1"})
@@ -91,8 +109,8 @@ class SendTests(unittest.TestCase):
 
     def test_post(self):
         body = build_test_body(OUR_USERID, VERSION, NOW)
-        with Receiver([200]) as receiver:
-            self.assertEqual(send(receiver.url, body, BASE_HEADERS), Ok(200))
+        with Receiver([200], bodies=[b"accepted"]) as receiver:
+            self.assertEqual(send(receiver.url, body, BASE_HEADERS), Ok(WakeResponse(200, "accepted")))
             self.assertEqual(len(receiver.requests), 1)
             received_headers, received_body = receiver.requests[0]
             self.assertEqual(received_body, body)
@@ -100,12 +118,14 @@ class SendTests(unittest.TestCase):
                 self.assertEqual(received_headers[name], value)
 
     def test_server_error(self):
-        with Receiver([500]) as receiver:
-            self.assertEqual(send(receiver.url, b"{}", BASE_HEADERS), Ok(500))
+        with Receiver([500], bodies=[b"x" * 1999 + "é".encode()]) as receiver:
+            self.assertEqual(
+                send(receiver.url, b"{}", BASE_HEADERS), Ok(WakeResponse(500, "x" * 1999 + "�")),
+            )
 
     def test_redirect(self):
         with Receiver([302, 200], location="/redirected") as receiver:
-            self.assertEqual(send(receiver.url, b"{}", BASE_HEADERS), Ok(302))
+            self.assertEqual(send(receiver.url, b"{}", BASE_HEADERS), Ok(WakeResponse(302, "")))
             self.assertEqual(len(receiver.requests), 1)
 
     def test_http_requires_testing(self):

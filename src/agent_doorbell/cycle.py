@@ -19,7 +19,7 @@ class Deps:
     fulcra: Fulcra
     cfg: Config
     store: Store
-    send: Callable[[str, bytes, Mapping[str, str]], Result[int]] = field(
+    send: Callable[[str, bytes, Mapping[str, str]], Result[wake.WakeResponse]] = field(
         default=wake.send, kw_only=True
     )
     log: Callable[..., None]
@@ -137,7 +137,7 @@ def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:
                 if isinstance(result, Failed):
                     log("wake_failed", kind=result.kind)
                 else:
-                    wake_status = result.value
+                    wake_status = result.value.status
                     if 200 <= wake_status < 300:
                         count = len(state.pending)
                         state = core.mark_delivered(state, now)
