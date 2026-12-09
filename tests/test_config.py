@@ -38,6 +38,7 @@ class ConfigTest(unittest.TestCase):
         config = load_config(self.path, self.env)
         self.assertEqual(config.wake_url, "https://wake.example")
         self.assertEqual(config.auth, "bearer")
+        self.assertEqual(config.sweep_interval_s, 60)
         self.assertEqual(config.agent_names, ("agent",))
         self.assertEqual(config.pins, frozenset())
         self.assertEqual(config.fulcra_cmd, ("uvx", "fulcra-api@0.1.62"))
@@ -56,6 +57,7 @@ class ConfigTest(unittest.TestCase):
         self.contents = f'''
 agent_names = ["agent", "second"]
 state_dir = "configured-state"
+sweep_interval_s = 900
 peers = [{{fulcra_userid = "{peer}", data_type = "{data_type}"}}]
 [wake]
 url = "https://wake.example"
@@ -73,11 +75,20 @@ cmd = ["fake-fulcra", "--fixture"]
         })
         self.assertEqual(config.wake_url, "https://override.example")
         self.assertEqual(config.state_dir, Path("override-state"))
+        self.assertEqual(config.sweep_interval_s, 900)
         self.assertEqual(config.auth, "bearer")
         self.assertEqual(config.agent_names, ("agent", "second"))
         self.assertEqual(config.pins, frozenset({ChannelRef(peer, data_type)}))
         self.assertEqual(config.fulcra_cmd, ("fake-fulcra", "--fixture"))
         self.assertTrue(config.secret.reveal() == self.secret)
+
+    def test_invalid_sweep_intervals(self):
+        contents = self.contents
+        for value in ("0", "-1", '"x"', "true"):
+            with self.subTest(value=value):
+                self.contents = f"sweep_interval_s = {value}\n{contents}"
+                self.write_config()
+                self.assert_config_error("^sweep_interval_s must be a positive integer$")
 
     def test_loose_file_permissions(self):
         for mode in (0o640, 0o604):

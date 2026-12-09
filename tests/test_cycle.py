@@ -45,9 +45,10 @@ class CycleTests(unittest.TestCase):
         ))
         self.incoming(1, 2, 3, 4)
 
-    def deps(self, url, *, read_only=False):
+    def deps(self, url, *, read_only=False, sweep_interval_s=60):
         cfg = Config(url, "github-hmac", Secret(CANARY), ("me",), frozenset(),
-                     (sys.executable, str(FAKE)), self.store.state_dir)
+                     (sys.executable, str(FAKE)), self.store.state_dir,
+                     sweep_interval_s=sweep_interval_s)
         return Deps(
             Fulcra(cfg.fulcra_cmd, read_only=read_only), cfg, self.store,
             log=lambda event, **fields: self.logs.append((event, fields)), version="0.1.0",
@@ -129,7 +130,7 @@ class CycleTests(unittest.TestCase):
 
     def test_new_request_wakes_once_with_signature(self):
         receiver = self.receiver()
-        deps = self.deps(receiver.url)
+        deps = self.deps(receiver.url, sweep_interval_s=900)
         self.baseline(deps)
         self.incoming(1, 2, 3, 4, 5)
         result = self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
@@ -156,14 +157,45 @@ class CycleTests(unittest.TestCase):
         [item] = json.loads(body)["items"]
         self.assertEqual((item["type"], item["grant_id"]), ("connection_ended", "grant-1"))
 
-    def prepare_sweep(self, deps):
-        cursor = NOW - timedelta(minutes=20)
+    def prepare_sweep(self, deps, cursor=NOW - timedelta(minutes=20)):
         self.run_checked_cycle(deps, cursor)
         (self.scenario / "data_updates.json").write_text(json.dumps({"shared": {
             "peer-1": {"data_types": {event(1): 4, event(99): 1, "FileChange": 1}},
             "peer-4": {"data_types": {event(4): 1}},
         }}))
         return cursor
+
+    def test_sweep_finds_message_without_webhook_at_60_seconds(self):
+        receiver = self.receiver()
+        deps = self.deps(receiver.url, sweep_interval_s=60)
+        self.prepare_sweep(deps, NOW)
+        self.records(event(1), {
+            "id": "batch-message", "kind": "message", "start_time": "2026-12-08T14:00:05Z",
+        })
+
+        self.run_checked_cycle(deps, NOW + timedelta(seconds=60))
+
+        [(_, body)] = receiver.requests
+        [item] = json.loads(body)["items"]
+        self.assertEqual(item["record_id"], "batch-message")
+
+    def test_sweep_waits_for_900_second_interval(self):
+        receiver = self.receiver()
+        deps = self.deps(receiver.url, sweep_interval_s=900)
+        self.prepare_sweep(deps, NOW)
+        self.records(event(1), {
+            "id": "batch-message", "kind": "message", "start_time": "2026-12-08T14:00:05Z",
+        })
+
+        self.run_checked_cycle(deps, NOW + timedelta(seconds=60))
+        self.assertFalse(any(call[0] == "data-updates" for call in self.calls()))
+        self.assertEqual(receiver.requests, [])
+
+        self.run_checked_cycle(deps, NOW + timedelta(seconds=900))
+        self.assertEqual(sum(call[0] == "data-updates" for call in self.calls()), 1)
+        [(_, body)] = receiver.requests
+        [item] = json.loads(body)["items"]
+        self.assertEqual(item["record_id"], "batch-message")
 
     def test_sweep_checks_both_own_channels_for_answers(self):
         receiver = self.receiver()
@@ -224,6 +256,19 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.store.load().pending, ())
         self.assertEqual(receiver.requests, [])
         self.assertIn(("sweep_failed", {"call": "GetRecords", "kind": "exit"}), self.logs)
+
+        (self.scenario / "fail_on").unlink()
+        retry = NOW + timedelta(minutes=1)
+        self.run_checked_cycle(deps, retry)
+        self.assertEqual(self.store.load().sweep_cursor, retry)
+        [(_, body)] = receiver.requests
+        [item] = json.loads(body)["items"]
+        self.assertEqual(item["record_id"], "message")
+
+        following = retry + timedelta(minutes=1)
+        self.run_checked_cycle(deps, following)
+        self.assertEqual(self.store.load().sweep_cursor, following)
+        self.assertEqual(len(receiver.requests), 1)
 
     def test_pending_survives_500_then_delivers(self):
         receiver = self.receiver((500, 200))

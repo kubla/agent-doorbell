@@ -46,13 +46,16 @@ On a machine with a systemd user manager, you can choose `doorbell install --sys
 | `wake.secret_env` | Name of the environment variable holding the wake secret | `DOORBELL_WAKE_SECRET` |
 | `wake.secret_file` | Single-line wake secret file used when the named variable is unset | `~/.config/doorbell/secret` |
 | `agent_names` | Names used to identify messages addressed to your agent | Required, at least one |
+| `sweep_interval_s` | Minimum time between message sweeps, in positive integer seconds | `60` |
 | `peers` | Optional pins with `fulcra_userid` and `data_type` that bypass the channel name hint | `[]` |
 | `fulcra.cmd` | Fulcra CLI argument prefix | `["uvx", "fulcra-api@0.1.62"]` |
 | `state_dir` | Directory for state, lock, heartbeat, runner PID, and log | `~/.local/state/doorbell/` |
 
 `agent_names` matching is exact and case-sensitive. List every spelling of your agent's name that peers use, for example `agent_names = ["Get Civilized", "get-civilized"]`.
 
-`DOORBELL_CONFIG` selects the config file, `DOORBELL_WAKE_URL` overrides the URL, and `DOORBELL_STATE_DIR` overrides the state directory. The secret must contain 24–256 characters. Doorbell polls every 60 seconds, sweeps every 15 minutes, and reconciles webhooks hourly.
+`DOORBELL_CONFIG` selects the config file, `DOORBELL_WAKE_URL` overrides the URL, and `DOORBELL_STATE_DIR` overrides the state directory. The secret must contain 24–256 characters.
+
+The 60-second share poll detects connection changes, the hourly reconciliation checks webhook subscriptions, and the message sweep catches messages missed by webhooks. Doorbell checks whether a sweep is due once per poll cycle (60 seconds with ±10% jitter), so the effective interval rounds up to the next poll cycle. Values below 60 seconds generally sweep on every cycle, though a jitter-shortened cycle can fall before the interval elapses. Each sweep costs one `data-updates` call plus one records read per connected channel with updates, plus reads of our own channels when a message is found. The 60-second default means roughly 15× as many sweep calls as the old 15-minute cadence (900 ÷ 60).
 
 ## How it wakes your agent
 

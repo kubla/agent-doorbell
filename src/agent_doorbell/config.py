@@ -78,6 +78,10 @@ def load_config(path: Path | None, env: Mapping[str, str]) -> Config:
     ):
         raise ConfigError("agent_names must be a nonempty list of strings")
 
+    sweep_interval_s = config.get("sweep_interval_s", 60)
+    if type(sweep_interval_s) is not int or sweep_interval_s < 1:
+        raise ConfigError("sweep_interval_s must be a positive integer")
+
     return Config(
         wake_url=wake_url,
         auth=auth,
@@ -88,6 +92,7 @@ def load_config(path: Path | None, env: Mapping[str, str]) -> Config:
             for peer in config.get("peers", [])
         ),
         fulcra_cmd=tuple(config.get("fulcra", {}).get("cmd", DEFAULT_FULCRA_CMD)),
+        sweep_interval_s=sweep_interval_s,
         state_dir=Path(env.get(
             "DOORBELL_STATE_DIR", config.get("state_dir", "~/.local/state/doorbell")
         )).expanduser(),
