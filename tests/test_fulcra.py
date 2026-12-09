@@ -164,10 +164,11 @@ class FulcraTests(unittest.TestCase):
 
     def test_timeout_does_not_leave_grandchildren(self):
         (self.scenario / "mode").write_text("spawn-grandchild")
-        fulcra = Fulcra(self.cmd, grace_s=0.2, attempt_timeout_s=0.3)
+        argv = (*self.cmd, "share", "list-incoming")
         for iteration in range(50):
             with self.subTest(iteration=iteration):
-                self.assertEqual(fulcra.list_incoming(), Failed("timeout", "ListIncoming"))
+                result = run_group(argv, timeout_s=0.3, grace_s=0.2)
+                self.assertTrue(result.timed_out)
                 deadline = time.monotonic() + 1
                 while True:
                     check = subprocess.run(
