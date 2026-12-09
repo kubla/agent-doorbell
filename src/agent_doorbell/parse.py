@@ -9,7 +9,6 @@ from unicodedata import category
 from .model import (
     ChannelRef,
     DataType,
-    DataUpdatesResult,
     GrantId,
     IncomingShare,
     Kind,
@@ -76,22 +75,6 @@ def parse_outgoing(stdout: str) -> tuple[OutgoingShare, ...]:
         for data_type in share["fulcra_data_types"]
         if is_event_type(data_type)
     )
-
-
-def parse_data_updates(stdout: str) -> DataUpdatesResult:
-    updates = {}
-    skipped = []
-    for user_id, peer in _object(stdout)["shared"].items():
-        owner = UserId(user_id)
-        if isinstance(peer, dict) and "data_types" not in peer and "error" in peer:
-            error = peer["error"]
-            skipped.append((owner, error if isinstance(error, str) else "unknown"))
-            continue
-        updates[owner] = frozenset(
-            DataType(data_type) for data_type, count in peer["data_types"].items()
-            if count > 0
-        )
-    return DataUpdatesResult(updates, tuple(skipped))
 
 
 def parse_records(stdout: str) -> tuple[Record, ...]:

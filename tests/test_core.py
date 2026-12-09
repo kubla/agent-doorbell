@@ -183,25 +183,6 @@ class CoreTests(unittest.TestCase):
         )
         self.assertEqual(core.webhooks_to_create(channels, subs), (OTHER,))
 
-    def test_channels_to_read(self):
-        unrelated = ChannelRef(PEER.owner, DataType("Event/unrelated"))
-        waiting = ChannelRef(UserId("waiting"), PEER.data_type)
-        ended = ChannelRef(UserId("ended"), PEER.data_type)
-        connected = core.derive_channels({}, (SHARE,), (OUTGOING,), frozenset())[PEER]
-        channels = {
-            PEER: connected,
-            OTHER: connected,
-            unrelated: connected,
-            waiting: replace(connected, status=Status.WANTS_TO_CONNECT),
-            ended: replace(connected, status=Status.ENDED),
-        }
-        updates = {
-            PEER.owner: frozenset({PEER.data_type, DataType("Event/noise")}),
-            waiting.owner: frozenset({waiting.data_type}),
-            ended.owner: frozenset({ended.data_type}),
-        }
-        self.assertEqual(core.channels_to_read(updates, channels), (PEER,))
-
     def test_sweep_window(self):
         cursor = NOW - timedelta(days=2)
         self.assertEqual(core.sweep_window(cursor, NOW), (cursor - timedelta(minutes=30), NOW))

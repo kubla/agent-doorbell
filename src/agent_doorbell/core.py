@@ -7,7 +7,6 @@ from .model import (
     ChannelState,
     ConnectionEnded,
     ConnectionRequest,
-    DataType,
     IncomingShare,
     Kind,
     NewMessage,
@@ -124,15 +123,6 @@ def set_webhook(
 
 def sweep_window(cursor: datetime, now: datetime) -> tuple[datetime, datetime]:
     return cursor - timedelta(minutes=30), now
-
-
-def channels_to_read(
-    updates: Mapping[UserId, frozenset[DataType]], channels: Mapping[ChannelRef, ChannelState]
-) -> tuple[ChannelRef, ...]:
-    return tuple(
-        ref for ref, channel in channels.items()
-        if channel.status == Status.CONNECTED and ref.data_type in updates.get(ref.owner, ())
-    )
 
 
 def new_messages(

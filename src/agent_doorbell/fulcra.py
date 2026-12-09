@@ -12,7 +12,6 @@ from . import proc
 from .model import (
     ChannelRef,
     DataType,
-    DataUpdatesResult,
     Failed,
     IncomingShare,
     Ok,
@@ -48,12 +47,6 @@ class WebhookList:
 
 
 @dataclass(frozen=True)
-class DataUpdates:
-    start: datetime
-    end: datetime
-
-
-@dataclass(frozen=True)
 class GetRecords:
     data_type: DataType
     start: datetime
@@ -68,9 +61,9 @@ class WebhookCreate:
     secret: Secret
 
 
-FulcraCall = ListIncoming | ListOutgoing | UserInfo | WebhookList | DataUpdates | GetRecords | WebhookCreate
+FulcraCall = ListIncoming | ListOutgoing | UserInfo | WebhookList | GetRecords | WebhookCreate
 WRITE_CALLS = (WebhookCreate,)
-TIMEOUTS = {DataUpdates: 90.0, GetRecords: 60.0}
+TIMEOUTS = {GetRecords: 60.0}
 T = TypeVar("T")
 
 
@@ -98,8 +91,6 @@ def _argv(call: FulcraCall) -> list[str]:
             return ["user-info"]
         case WebhookList():
             return ["webhook", "list"]
-        case DataUpdates(start, end):
-            return ["data-updates", _utc(start), _utc(end), "--include-shared"]
         case GetRecords(data_type, start, end, user_id):
             args = ["get-records", data_type, _utc(start), _utc(end)]
             if user_id is not None:
@@ -169,9 +160,6 @@ class Fulcra:
 
     def webhook_list(self, wake_url: str) -> Result[tuple[WebhookSub, ...]]:
         return self._parse(WebhookList(), lambda stdout: parse.parse_webhooks(stdout, wake_url))
-
-    def data_updates(self, start: datetime, end: datetime) -> Result[DataUpdatesResult]:
-        return self._parse(DataUpdates(start, end), parse.parse_data_updates)
 
     def get_records(self, ref: ChannelRef, start: datetime, end: datetime) -> Result[tuple[Record, ...]]:
         return self._parse(GetRecords(ref.data_type, start, end, ref.owner), parse.parse_records)
