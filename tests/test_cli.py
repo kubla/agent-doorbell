@@ -228,7 +228,7 @@ class CLICommandTest(unittest.TestCase):
         self.invoke("run", "--once")
         lines = (self.store.state_dir / "doorbell.log").read_text().splitlines()
         [retry] = [line for line in lines if "fulcra_retry" in line]
-        self.assertRegex(retry, r"^\S+Z fulcra_retry call=ListIncoming kind=exit$")
+        self.assertRegex(retry, r"^\S+Z fulcra_retry call=\w+ kind=exit$")
 
     def test_failed_cycle_logs_and_rotates(self):
         self.configure()

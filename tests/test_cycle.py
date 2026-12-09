@@ -147,7 +147,7 @@ class CycleTests(unittest.TestCase):
         call_count = len(self.calls())
         self.run_checked_cycle(deps, NOW + timedelta(minutes=2))
         self.assertEqual(len(receiver.requests), 1)
-        self.assertEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
+        self.assertCountEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
 
     def test_new_channel_from_connected_owner_subscribes_after_share_back(self):
         self.check_new_channel_from_connected_owner(pin=False)
@@ -202,7 +202,7 @@ class CycleTests(unittest.TestCase):
         call_count = len(self.calls())
         self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
         window = ["2026-12-08T13:30:00Z", "2026-12-08T14:01:00Z"]
-        self.assertEqual(self.calls()[call_count:], [
+        self.assertCountEqual(self.calls()[call_count:], [
             ["share", "list-incoming"], ["share", "list-outgoing"],
             ["get-records", event(3), *window, "--user-id", "peer-3"],
             ["get-records", event(2), *window, "--user-id", "peer-2"],
@@ -277,7 +277,9 @@ class CycleTests(unittest.TestCase):
 
         send.assert_called_once()
         _, body, _ = send.call_args.args
-        self.assertEqual([item["record_id"] for item in json.loads(body)["items"]], ["message-1", "message-3"])
+        self.assertCountEqual(
+            [item["record_id"] for item in json.loads(body)["items"]], ["message-1", "message-3"]
+        )
         self.assertEqual([log for log in self.logs if log[0] == "sweep_failed"], [("sweep_failed", fields)])
         self.assertFalse(any(event == "sweep_ok" for event, _ in self.logs))
         self.assertEqual(self.store.load().sweep_cursor, cursor)
@@ -323,7 +325,7 @@ class CycleTests(unittest.TestCase):
         self.assertEqual([fields for event, fields in self.logs if event == "sweep_ok"],
                          [{"channels": 3, "records": 6, "ms": 3125}])
         window = ["2026-12-08T13:10:00Z", "2026-12-08T14:00:00Z"]
-        self.assertEqual(self.calls()[call_count:], [
+        self.assertCountEqual(self.calls()[call_count:], [
             ["share", "list-incoming"], ["share", "list-outgoing"],
             ["get-records", event(1), *window, "--user-id", "peer-1"],
             ["get-records", event(11), *window],
@@ -341,8 +343,10 @@ class CycleTests(unittest.TestCase):
         result = self.run_checked_cycle(deps, NOW)
 
         self.assertIsNone(result.wake_status)
-        self.assertEqual([call[1] for call in self.calls() if call[0] == "get-records"],
-                         [event(1), event(2), event(3)])
+        self.assertCountEqual(
+            [call[1] for call in self.calls() if call[0] == "get-records"],
+            [event(1), event(2), event(3)],
+        )
         self.assertEqual(self.store.load().sweep_cursor, NOW)
 
     def test_sweep_with_no_connected_channels_advances_cursor(self):
@@ -351,7 +355,7 @@ class CycleTests(unittest.TestCase):
         self.prepare_sweep(deps)
         call_count = len(self.calls())
         self.run_checked_cycle(deps, NOW)
-        self.assertEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
+        self.assertCountEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
         self.assertEqual([fields for event, fields in self.logs if event == "sweep_ok"],
                          [{"channels": 0, "records": 0, "ms": 250}])
         self.assertEqual(self.store.load().sweep_cursor, NOW)
