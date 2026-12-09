@@ -11,6 +11,7 @@ from dataclasses import dataclass
 class ProcResult:
     returncode: int | None
     stdout: str
+    stderr: str
     timed_out: bool
 
 
@@ -25,17 +26,18 @@ def run_group(
         child = subprocess.Popen(
             argv,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,
             start_new_session=True,
             text=True,
+            errors="replace",
             env=env,
         )
     except FileNotFoundError:
-        return ProcResult(None, "", False)
+        return ProcResult(None, "", "", False)
 
     try:
-        stdout, _ = child.communicate(timeout=timeout_s)
+        stdout, stderr = child.communicate(timeout=timeout_s)
     except subprocess.TimeoutExpired:
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
@@ -47,6 +49,6 @@ def run_group(
                     child.wait(grace_s)
                 except subprocess.TimeoutExpired:
                     pass
-        stdout, _ = child.communicate()
-        return ProcResult(child.returncode, stdout, True)
-    return ProcResult(child.returncode, stdout, False)
+        stdout, stderr = child.communicate()
+        return ProcResult(child.returncode, stdout, stderr, True)
+    return ProcResult(child.returncode, stdout, stderr, False)

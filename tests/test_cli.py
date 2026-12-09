@@ -227,6 +227,17 @@ class CLICommandTest(unittest.TestCase):
         self.assertEqual(log.with_suffix(".log.1").stat().st_size, 5 * 1024 * 1024 + 1)
         self.assertRegex(log.read_text(), r"^\S+Z poll_failed call=ListIncoming kind=exit\n$")
 
+    def test_failed_cycle_logs_scrubbed_stderr(self):
+        self.configure()
+        (self.scenario / "mode").write_text("fail")
+        (self.scenario / "stderr").write_text(f"request to {WAKE_URL}\nfailed: Bearer {CANARY}")
+        self.invoke("run", "--once", code=1)
+        log = self.store.state_dir / "doorbell.log"
+        self.assertRegex(log.read_text(), (
+            r"^\S+Z poll_failed call=ListIncoming kind=exit "
+            r"stderr=request to <url> failed: <redacted>\n$"
+        ))
+
     def test_config_and_state_errors(self):
         _, stderr = self.invoke("status", code=3)
         self.assertEqual(stderr, "Cannot read config file\n")
