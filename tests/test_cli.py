@@ -222,6 +222,14 @@ class CLICommandTest(unittest.TestCase):
         log = self.store.state_dir / "doorbell.log"
         self.assertRegex(log.read_text(), r"(?m)^\S+Z sweep_ok channels=\d+ records=\d+ ms=\d+$")
 
+    def test_run_once_logs_retry(self):
+        self.configure()
+        (self.scenario / "fail_first").write_text("1")
+        self.invoke("run", "--once")
+        lines = (self.store.state_dir / "doorbell.log").read_text().splitlines()
+        [retry] = [line for line in lines if "fulcra_retry" in line]
+        self.assertRegex(retry, r"^\S+Z fulcra_retry call=ListIncoming kind=exit$")
+
     def test_failed_cycle_logs_and_rotates(self):
         self.configure()
         (self.scenario / "mode").write_text("fail")
@@ -230,12 +238,12 @@ class CLICommandTest(unittest.TestCase):
         log = self.store.state_dir / "doorbell.log"
         self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.store.state_dir.stat().st_mode), 0o700)
-        self.assertRegex(log.read_text(), r"^\S+Z poll_failed call=ListIncoming kind=exit\n$")
+        self.assertRegex(log.read_text().splitlines()[-1], r"^\S+Z poll_failed call=ListIncoming kind=exit$")
         with log.open("ab") as file:
             file.truncate(5 * 1024 * 1024 + 1)
         self.invoke("run", "--once", code=1)
         self.assertEqual(log.with_suffix(".log.1").stat().st_size, 5 * 1024 * 1024 + 1)
-        self.assertRegex(log.read_text(), r"^\S+Z poll_failed call=ListIncoming kind=exit\n$")
+        self.assertRegex(log.read_text().splitlines()[-1], r"^\S+Z poll_failed call=ListIncoming kind=exit$")
 
     def test_failed_cycle_logs_scrubbed_stderr(self):
         self.configure()
@@ -243,9 +251,9 @@ class CLICommandTest(unittest.TestCase):
         (self.scenario / "stderr").write_text(f"request to {WAKE_URL}\nfailed: Bearer {CANARY}")
         self.invoke("run", "--once", code=1)
         log = self.store.state_dir / "doorbell.log"
-        self.assertRegex(log.read_text(), (
+        self.assertRegex(log.read_text().splitlines()[-1], (
             r"^\S+Z poll_failed call=ListIncoming kind=exit "
-            r"stderr=request to <url> failed: <redacted>\n$"
+            r"stderr=request to <url> failed: <redacted>$"
         ))
 
     def test_config_and_state_errors(self):

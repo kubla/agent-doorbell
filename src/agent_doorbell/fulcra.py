@@ -63,7 +63,7 @@ class WebhookCreate:
 
 FulcraCall = ListIncoming | ListOutgoing | UserInfo | WebhookList | GetRecords | WebhookCreate
 WRITE_CALLS = (WebhookCreate,)
-TIMEOUTS = {GetRecords: 60.0}
+ATTEMPT_TIMEOUT_S = 8.0
 T = TypeVar("T")
 
 
@@ -115,20 +115,30 @@ class Fulcra:
         cmd: tuple[str, ...],
         read_only: bool = False,
         grace_s: float = 5.0,
-        timeouts: dict[type[FulcraCall], float] | None = None,
+        attempt_timeout_s: float = ATTEMPT_TIMEOUT_S,
+        *,
+        log: Callable[..., None] = lambda event, **fields: None,
     ):
         self._cmd = cmd
         self._read_only = read_only
         self._grace_s = grace_s
-        self._timeouts = TIMEOUTS | (timeouts or {})
+        self._attempt_timeout_s = attempt_timeout_s
+        self._log = log
 
     def run(self, call: FulcraCall) -> Result[str]:
+        result = self._attempt(call)
+        if isinstance(result, Failed) and result.kind in ("exit", "timeout"):
+            self._log("fulcra_retry", call=type(call).__name__, kind=result.kind)
+            return self._attempt(call)
+        return result
+
+    def _attempt(self, call: FulcraCall) -> Result[str]:
         name = type(call).__name__
         if self._read_only and isinstance(call, WRITE_CALLS):
             raise WriteForbidden(name)
         result = proc.run_group(
             self._cmd + tuple(_argv(call)),
-            self._timeouts.get(type(call), 30.0),
+            self._attempt_timeout_s,
             self._grace_s,
         )
         if result.timed_out:

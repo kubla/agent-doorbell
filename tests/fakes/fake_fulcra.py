@@ -15,6 +15,14 @@ def matches_command(path, args):
     return any(args[:len(prefix)] == prefix for prefix in prefixes if prefix)
 
 
+def consume_attempt(path):
+    remaining = int(path.read_text()) if path.exists() else 0
+    if remaining <= 0:
+        return False
+    path.write_text(str(remaining - 1))
+    return True
+
+
 def main() -> int:
     scenario = Path(os.environ["FAKE_FULCRA_DIR"])
     args = sys.argv[1:]
@@ -27,10 +35,12 @@ def main() -> int:
         subprocess.Popen([
             sys.executable, "-c", "import time; time.sleep(600)", os.environ["FAKE_MARKER"],
         ])
-    if mode in ("hang", "spawn-grandchild") or matches_command(scenario / "hang_on", args):
+    if (mode in ("hang", "spawn-grandchild") or matches_command(scenario / "hang_on", args)
+            or consume_attempt(scenario / "hang_first")):
         time.sleep(600)
 
-    if mode == "fail" or matches_command(scenario / "fail_on", args):
+    if (mode == "fail" or matches_command(scenario / "fail_on", args)
+            or consume_attempt(scenario / "fail_first")):
         stderr = scenario / "stderr"
         if stderr.exists():
             sys.stderr.buffer.write(stderr.read_bytes())
