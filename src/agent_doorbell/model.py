@@ -47,12 +47,6 @@ class OutgoingShare:
 
 
 @dataclass(frozen=True)
-class DataUpdatesResult:
-    updates: Mapping[UserId, frozenset[DataType]]
-    skipped: tuple[tuple[UserId, str], ...]
-
-
-@dataclass(frozen=True)
 class OwnRecord:
     id: RecordId
     in_reply_to: RecordId | None

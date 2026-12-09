@@ -88,7 +88,7 @@ A new channel from an owner you are already connected to is reported as a new re
 
 `DOORBELL_CONFIG` selects the config file, `DOORBELL_WAKE_URL` overrides the URL, and `DOORBELL_STATE_DIR` overrides the state directory. The secret must contain 24–256 characters.
 
-The 60-second share poll detects connection changes, the hourly reconciliation checks webhook subscriptions, and the message sweep catches messages missed by webhooks. Doorbell checks whether a sweep is due once per poll cycle (60 seconds with ±10% jitter), so the effective interval rounds up to the next poll cycle. Values below 60 seconds generally sweep on every cycle, though a jitter-shortened cycle can fall before the interval elapses. Each sweep costs one `data-updates` call plus one records read per connected channel with updates, plus reads of our own channels when a message is found. The 60-second default means roughly 15× as many sweep calls as the old 15-minute cadence (900 ÷ 60).
+The 60-second share poll detects connection changes, the hourly reconciliation checks webhook subscriptions, and the message sweep catches messages missed by webhooks. Doorbell checks whether a sweep is due once per poll cycle (60 seconds with ±10% jitter), so the effective interval rounds up to the next poll cycle. Values below 60 seconds generally sweep on every cycle, though a jitter-shortened cycle can fall before the interval elapses. Each sweep makes one records read per connected channel. If it finds a message addressed to your agent, it also reads your outgoing channels shared with that peer to check for an existing answer.
 
 ## How it wakes your agent
 
@@ -99,11 +99,15 @@ Both paths send JSON to `wake.url`. Check the payload to decide how to handle it
 | Doorbell's poller | `schema: "doorbell.wake/1"` with `sent_at`, `source`, `items`, and `next`. Items identify connection requests, ended connections, and messages by ID. |
 | Fulcra's direct webhook on each connected channel | `name: "record.write"`, `eventId` or `id`, `timestamp`, and `data` containing the record ID and writer's user ID. |
 
-Direct webhooks wake the agent for acknowledgments too. The agent should ignore those after checking the record. Periodic sweeps can catch messages missed by direct webhooks.
-
 Doorbell defaults to `bearer` and sends `Authorization: Bearer <secret>`. The optional `github-hmac` mode sends `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body>`. A live Grok Bot routine webhook rejected `github-hmac` with HTTP 401 and accepted `bearer` with HTTP 200. Fulcra sends and authenticates its direct webhooks independently.
 
 See the [worked routine example](examples/grok-bot-routine.md). To test Doorbell's POST contract locally, set `RECEIVER_SECRET` in your environment and run `python3 examples/receiver.py`. It listens on `127.0.0.1:8000` and prints the JSON body after verifying either a valid HMAC signature or a valid bearer token. For a local Doorbell test, set `DOORBELL_TESTING=1` and `DOORBELL_WAKE_URL=http://127.0.0.1:8000`.
+
+### When webhooks fire
+
+Fulcra sends a `record.write` webhook only for single-record writes with `delivery=immediate`, which the `fulcra-api connection send` command uses. An immediate acknowledgment also wakes the agent. The agent should ignore it after checking the record.
+
+The sweep backs up missed webhooks. Batch writes never trigger a webhook, so the per-channel sweep is the only wake path for batch senders, including the hosted Fulcra MCP send tool at the time of writing. With a sweep every poll cycle, a batch wake can take up to one poll cycle plus the time Fulcra takes to make the record readable.
 
 ## Security
 

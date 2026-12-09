@@ -8,6 +8,13 @@ import sys
 import time
 
 
+def matches_command(path, args):
+    if not path.exists():
+        return False
+    prefixes = map(str.split, path.read_text().splitlines())
+    return any(args[:len(prefix)] == prefix for prefix in prefixes if prefix)
+
+
 def main() -> int:
     scenario = Path(os.environ["FAKE_FULCRA_DIR"])
     args = sys.argv[1:]
@@ -20,14 +27,10 @@ def main() -> int:
         subprocess.Popen([
             sys.executable, "-c", "import time; time.sleep(600)", os.environ["FAKE_MARKER"],
         ])
-    if mode in ("hang", "spawn-grandchild"):
+    if mode in ("hang", "spawn-grandchild") or matches_command(scenario / "hang_on", args):
         time.sleep(600)
 
-    fail_on = scenario / "fail_on"
-    if mode == "fail" or (
-        fail_on.exists()
-        and any(args[:len(prefix)] == prefix for prefix in map(str.split, fail_on.read_text().splitlines()) if prefix)
-    ):
+    if mode == "fail" or matches_command(scenario / "fail_on", args):
         stderr = scenario / "stderr"
         if stderr.exists():
             sys.stderr.buffer.write(stderr.read_bytes())
@@ -43,8 +46,6 @@ def main() -> int:
             fixture, default = "user_info.json", '{"userid":"u-self"}'
         case ["webhook", "list"]:
             fixture = "webhooks.jsonl"
-        case ["data-updates", *_]:
-            fixture, default = "data_updates.json", '{"shared":{}}'
         case ["get-records", data_type, *_]:
             fixture = f"records/{data_type.replace('/', '_')}.jsonl"
         case ["webhook", "create", *_]:

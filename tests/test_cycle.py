@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from agent_doorbell.cycle import Deps, run_cycle
-from agent_doorbell.fulcra import Fulcra
+from agent_doorbell.fulcra import Fulcra, GetRecords
 from agent_doorbell.model import ChannelRef, Config, Ok, Secret, Status
 from agent_doorbell.store import Store
 from agent_doorbell.wake import WakeResponse
@@ -120,7 +120,7 @@ class CycleTests(unittest.TestCase):
         self.assertTrue(any(
             CANARY in call for call in self.calls() if call[:2] == ["webhook", "create"]
         ), "Canary missing from fake CLI webhook create argv")
-        self.assertFalse(any(call[0] in ("get-records", "data-updates") for call in self.calls()))
+        self.assertFalse(any(call[0] == "get-records" for call in self.calls()))
         state = self.store.load()
         self.assertTrue(state.baselined)
         self.assertEqual(state.sweep_cursor, NOW)
@@ -195,28 +195,33 @@ class CycleTests(unittest.TestCase):
         send.assert_called_once()
 
     def test_disappearing_share_wakes_once(self):
-        receiver = self.receiver()
-        deps = self.deps(receiver.url)
+        send = Mock(return_value=Ok(WakeResponse(200, "")))
+        deps = replace(self.deps("https://example.invalid/wake"), send=send)
         self.baseline(deps)
-        self.incoming(2, 3, 4)
+        self.incoming(3, 4, 2)
+        call_count = len(self.calls())
         self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
+        window = ["2026-12-08T13:30:00Z", "2026-12-08T14:01:00Z"]
+        self.assertEqual(self.calls()[call_count:], [
+            ["share", "list-incoming"], ["share", "list-outgoing"],
+            ["get-records", event(3), *window, "--user-id", "peer-3"],
+            ["get-records", event(2), *window, "--user-id", "peer-2"],
+        ])
         self.run_checked_cycle(deps, NOW + timedelta(minutes=2))
-        [(_, body)] = receiver.requests
+        send.assert_called_once()
+        _, body, _ = send.call_args.args
         [item] = json.loads(body)["items"]
         self.assertEqual((item["type"], item["grant_id"]), ("connection_ended", "grant-1"))
 
-    def prepare_sweep(self, deps, cursor=NOW - timedelta(minutes=20)):
+    def prepare_sweep(self, deps):
+        cursor = NOW - timedelta(minutes=20)
         self.run_checked_cycle(deps, cursor)
-        (self.scenario / "data_updates.json").write_text(json.dumps({"shared": {
-            "peer-1": {"data_types": {event(1): 4, event(99): 1, "FileChange": 1}},
-            "peer-4": {"data_types": {event(4): 1}},
-        }}))
         return cursor
 
     def test_sweep_finds_message_without_webhook_at_60_seconds(self):
         receiver = self.receiver()
         deps = self.deps(receiver.url, sweep_interval_s=60)
-        self.prepare_sweep(deps, NOW)
+        self.baseline(deps)
         self.records(event(1), {
             "id": "batch-message", "kind": "message", "start_time": "2026-12-08T14:00:05Z",
         })
@@ -230,43 +235,67 @@ class CycleTests(unittest.TestCase):
     def test_sweep_waits_for_900_second_interval(self):
         receiver = self.receiver()
         deps = self.deps(receiver.url, sweep_interval_s=900)
-        self.prepare_sweep(deps, NOW)
+        self.baseline(deps)
         self.records(event(1), {
             "id": "batch-message", "kind": "message", "start_time": "2026-12-08T14:00:05Z",
         })
 
         self.run_checked_cycle(deps, NOW + timedelta(seconds=60))
-        self.assertFalse(any(call[0] == "data-updates" for call in self.calls()))
+        self.assertFalse(any(call[0] == "get-records" for call in self.calls()))
+        self.assertFalse(any(event == "sweep_ok" for event, _ in self.logs))
         self.assertEqual(receiver.requests, [])
 
         self.run_checked_cycle(deps, NOW + timedelta(seconds=900))
-        self.assertEqual(sum(call[0] == "data-updates" for call in self.calls()), 1)
         [(_, body)] = receiver.requests
         [item] = json.loads(body)["items"]
         self.assertEqual(item["record_id"], "batch-message")
 
-    def test_sweep_wakes_for_message_when_another_peer_times_out(self):
+    def test_sweep_continues_after_peer_read_failure(self):
+        self.check_partial_sweep("fail_on", event(2), "exit")
+
+    def test_sweep_continues_after_peer_read_timeout(self):
+        self.check_partial_sweep("hang_on", event(2), "timeout")
+
+    def test_sweep_continues_after_own_read_failure(self):
+        self.check_partial_sweep("fail_on", event(12), "exit")
+
+    def check_partial_sweep(self, control, data_type, kind):
         send = Mock(return_value=Ok(WakeResponse(200, "")))
         deps = replace(self.deps("https://example.invalid/wake"), send=send)
-        self.run_checked_cycle(deps, NOW - timedelta(minutes=20))
-        (self.scenario / "data_updates.json").write_text(json.dumps({"shared": {
-            "peer-1": {"name": "X", "data_types": {event(1): 2}},
-            "peer-4": {"error": "timeout", "name": "Y"},
-        }}))
-        self.records(event(1), {"id": "message", "kind": "message"})
+        if kind == "timeout":
+            deps = replace(deps, fulcra=Fulcra(deps.cfg.fulcra_cmd, timeouts={GetRecords: 1.0}))
+        cursor = self.prepare_sweep(deps)
+        for n in (1, 2, 3):
+            self.records(event(n), {"id": f"message-{n}", "kind": "message"})
+        (self.scenario / control).write_text(f"get-records {data_type}")
+        fields = {"call": "GetRecords", "kind": kind}
+        if kind == "exit":
+            (self.scenario / "stderr").write_text("service unavailable")
+            fields["stderr"] = "service unavailable"
 
         self.run_checked_cycle(deps, NOW)
 
         send.assert_called_once()
         _, body, _ = send.call_args.args
+        self.assertEqual([item["record_id"] for item in json.loads(body)["items"]], ["message-1", "message-3"])
+        self.assertEqual([log for log in self.logs if log[0] == "sweep_failed"], [("sweep_failed", fields)])
+        self.assertFalse(any(event == "sweep_ok" for event, _ in self.logs))
+        self.assertEqual(self.store.load().sweep_cursor, cursor)
+
+        (self.scenario / control).unlink()
+        send.reset_mock()
+        retry = NOW + timedelta(minutes=1)
+        self.run_checked_cycle(deps, retry)
+        send.assert_called_once()
+        _, body, _ = send.call_args.args
         [item] = json.loads(body)["items"]
-        self.assertEqual((item["type"], item["record_id"]), ("message", "message"))
-        self.assertEqual(self.store.load().sweep_cursor, NOW)
-        self.assertIn(("sweep_peer_skipped", {"owner": "peer-4", "reason": "timeout"}), self.logs)
+        self.assertEqual(item["record_id"], "message-2")
+        self.assertEqual(self.store.load().sweep_cursor, retry)
 
     def test_sweep_checks_both_own_channels_for_answers(self):
-        receiver = self.receiver()
-        deps = self.deps(receiver.url)
+        send = Mock(return_value=Ok(WakeResponse(200, "")))
+        deps = replace(self.deps("https://example.invalid/wake"), send=send,
+                       clock=iter((10.0, 13.125)).__next__)
         outgoing = self.scenario / "outgoing.jsonl"
         with outgoing.open("a") as file:
             file.write(json.dumps({
@@ -280,22 +309,27 @@ class CycleTests(unittest.TestCase):
                      {"id": "answered", "kind": "message"},
                      {"id": "ack", "kind": "ack"},
                      {"id": "other", "kind": "message", "recipients": ["other"]})
+        self.records(event(2), {"id": "peer-ack", "kind": "ack"})
         self.records(event(11), {"id": "our-ack", "kind": "ack", "in_reply_to": "acked"})
         self.records(event(21), {"id": "our-reply", "kind": "reply", "in_reply_to": "answered"})
         call_count = len(self.calls())
 
         self.run_checked_cycle(deps, NOW)
 
-        [(_, body)] = receiver.requests
+        send.assert_called_once()
+        _, body, _ = send.call_args.args
         [item] = json.loads(body)["items"]
         self.assertEqual((item["type"], item["record_id"]), ("message", "unanswered"))
+        self.assertEqual([fields for event, fields in self.logs if event == "sweep_ok"],
+                         [{"channels": 3, "records": 6, "ms": 3125}])
         window = ["2026-12-08T13:10:00Z", "2026-12-08T14:00:00Z"]
         self.assertEqual(self.calls()[call_count:], [
             ["share", "list-incoming"], ["share", "list-outgoing"],
-            ["data-updates", *window, "--include-shared"],
             ["get-records", event(1), *window, "--user-id", "peer-1"],
             ["get-records", event(11), *window],
             ["get-records", event(21), *window],
+            ["get-records", event(2), *window, "--user-id", "peer-2"],
+            ["get-records", event(3), *window, "--user-id", "peer-3"],
         ])
         self.assertEqual(self.store.load().sweep_cursor, NOW)
 
@@ -307,54 +341,20 @@ class CycleTests(unittest.TestCase):
         result = self.run_checked_cycle(deps, NOW)
 
         self.assertIsNone(result.wake_status)
-        self.assertEqual([call[1] for call in self.calls() if call[0] == "get-records"], [event(1)])
+        self.assertEqual([call[1] for call in self.calls() if call[0] == "get-records"],
+                         [event(1), event(2), event(3)])
         self.assertEqual(self.store.load().sweep_cursor, NOW)
 
-    def test_poll_and_sweep_failures_log_stderr(self):
-        deps = self.deps("https://example.invalid/wake")
+    def test_sweep_with_no_connected_channels_advances_cursor(self):
+        deps = replace(self.deps("https://example.invalid/wake"), clock=iter((1.0, 1.25)).__next__)
+        self.incoming(4)
         self.prepare_sweep(deps)
-        self.records(event(1), {"id": "message", "kind": "message"})
-        (self.scenario / "stderr").write_text("service unavailable")
-        for command, log_event, call in (
-            ("share list-incoming", "poll_failed", "ListIncoming"),
-            ("data-updates", "sweep_failed", "DataUpdates"),
-            (f"get-records {event(1)}", "sweep_failed", "GetRecords"),
-            (f"get-records {event(11)}", "sweep_failed", "GetRecords"),
-        ):
-            with self.subTest(command=command):
-                self.logs.clear()
-                (self.scenario / "fail_on").write_text(command)
-                self.run_checked_cycle(deps, NOW)
-                self.assertEqual(self.logs, [
-                    (log_event, {"call": call, "kind": "exit", "stderr": "service unavailable"}),
-                ])
-
-    def test_sweep_failure_leaves_cursor_and_discards_messages(self):
-        receiver = self.receiver()
-        deps = self.deps(receiver.url)
-        cursor = self.prepare_sweep(deps)
-        self.records(event(1), {"id": "message", "kind": "message"})
-        (self.scenario / "fail_on").write_text(f"get-records {event(11)}\n")
-        result = self.run_checked_cycle(deps, NOW)
-
-        self.assertEqual(result.outcome, "ok")
-        self.assertEqual(self.store.load().sweep_cursor, cursor)
-        self.assertEqual(self.store.load().pending, ())
-        self.assertEqual(receiver.requests, [])
-        self.assertIn(("sweep_failed", {"call": "GetRecords", "kind": "exit"}), self.logs)
-
-        (self.scenario / "fail_on").unlink()
-        retry = NOW + timedelta(minutes=1)
-        self.run_checked_cycle(deps, retry)
-        self.assertEqual(self.store.load().sweep_cursor, retry)
-        [(_, body)] = receiver.requests
-        [item] = json.loads(body)["items"]
-        self.assertEqual(item["record_id"], "message")
-
-        following = retry + timedelta(minutes=1)
-        self.run_checked_cycle(deps, following)
-        self.assertEqual(self.store.load().sweep_cursor, following)
-        self.assertEqual(len(receiver.requests), 1)
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, NOW)
+        self.assertEqual(self.calls()[call_count:], [["share", "list-incoming"], ["share", "list-outgoing"]])
+        self.assertEqual([fields for event, fields in self.logs if event == "sweep_ok"],
+                         [{"channels": 0, "records": 0, "ms": 250}])
+        self.assertEqual(self.store.load().sweep_cursor, NOW)
 
     def test_pending_survives_500_then_delivers(self):
         receiver = self.receiver((500, 200))
@@ -381,13 +381,16 @@ class CycleTests(unittest.TestCase):
         self.baseline(deps)
         before = self.store.state_path.read_bytes()
         (self.scenario / "fail_on").write_text("share list-incoming\n")
+        (self.scenario / "stderr").write_text("service unavailable")
         result = self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
 
         self.assertEqual(result.outcome, "failed")
         self.assertEqual(self.store.state_path.read_bytes(), before)
         self.assertEqual(self.store.heartbeat_path.read_text(), "2026-12-08T14:01:00Z failed\n")
         self.assertEqual(receiver.requests, [])
-        self.assertIn(("poll_failed", {"call": "ListIncoming", "kind": "exit"}), self.logs)
+        self.assertIn(("poll_failed", {
+            "call": "ListIncoming", "kind": "exit", "stderr": "service unavailable",
+        }), self.logs)
 
     def test_lock_held_by_another_process(self):
         script = """

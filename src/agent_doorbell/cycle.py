@@ -1,12 +1,13 @@
 import random
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
 from . import core, wake
-from .fulcra import DataUpdates, Fulcra, GetRecords, ListIncoming, ListOutgoing, UserInfo
-from .model import ChannelRef, ChannelState, Config, Failed, Ok, OwnRecord, Result, WakeItem
+from .fulcra import Fulcra, GetRecords, ListIncoming, ListOutgoing, UserInfo
+from .model import ChannelRef, ChannelState, Config, Failed, Ok, OwnRecord, Result, Status, WakeItem
 from .store import Store
 
 POLL_S = 60
@@ -23,6 +24,7 @@ class Deps:
     )
     log: Callable[..., None]
     version: str
+    clock: Callable[[], float] = field(default=time.monotonic, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -41,32 +43,39 @@ def _stderr_field(failure: Failed) -> dict[str, str]:
 def _sweep(
     deps: Deps, channels: Mapping[ChannelRef, ChannelState], cursor: datetime, now: datetime
 ) -> tuple[tuple[WakeItem, ...], datetime]:
+    started = deps.clock()
     start, end = core.sweep_window(cursor, now)
-    result = deps.fulcra.data_updates(start, end)
-    if isinstance(result, Failed):
-        deps.log("sweep_failed", call=DataUpdates.__name__, kind=result.kind, **_stderr_field(result))
-        return (), cursor
-
-    for owner, error in result.value.skipped:
-        deps.log("sweep_peer_skipped", owner=owner, reason=error)
-
     items: list[WakeItem] = []
-    for ref in core.channels_to_read(result.value.updates, channels):
+    failed = False
+    channels_read = 0
+    records_read = 0
+    for ref, channel in channels.items():
+        if channel.status != Status.CONNECTED:
+            continue
         records = deps.fulcra.get_records(ref, start, end)
         if isinstance(records, Failed):
             deps.log("sweep_failed", call=GetRecords.__name__, kind=records.kind, **_stderr_field(records))
-            return (), cursor
+            failed = True
+            continue
+        channels_read += 1
+        records_read += len(records.value)
         messages = core.new_messages(ref, records.value, deps.cfg.agent_names)
-        if messages:
-            own_records: list[OwnRecord] = []
-            for our_channel in channels[ref].our_channels:
-                own = deps.fulcra.get_own_records(our_channel, start, end)
-                if isinstance(own, Failed):
-                    deps.log("sweep_failed", call=GetRecords.__name__, kind=own.kind, **_stderr_field(own))
-                    return (), cursor
-                own_records.extend(own.value)
-            messages = core.drop_answered(messages, own_records)
-        items.extend(messages)
+        if not messages:
+            continue
+        own_records: list[OwnRecord] = []
+        for our_channel in channel.our_channels:
+            own = deps.fulcra.get_own_records(our_channel, start, end)
+            if isinstance(own, Failed):
+                deps.log("sweep_failed", call=GetRecords.__name__, kind=own.kind, **_stderr_field(own))
+                failed = True
+                break
+            own_records.extend(own.value)
+        else:
+            items.extend(core.drop_answered(messages, own_records))
+    if failed:
+        return tuple(items), cursor
+    elapsed_ms = int((deps.clock() - started) * 1000)
+    deps.log("sweep_ok", channels=channels_read, records=records_read, ms=elapsed_ms)
     return tuple(items), now
 
 
