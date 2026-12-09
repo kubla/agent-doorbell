@@ -32,7 +32,7 @@ class CLITest(unittest.TestCase):
             main(["--version"])
 
         self.assertEqual(exit_context.exception.code, 0)
-        self.assertEqual(output.getvalue(), "doorbell 0.1.0\n")
+        self.assertEqual(output.getvalue(), "doorbell 0.2.0\n")
 
 
 class CLICommandTest(unittest.TestCase):

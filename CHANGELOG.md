@@ -1,16 +1,54 @@
 # Changelog
 
-## 0.1.0
+This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-- Docs: Grok Bot quickstart recommends /workspace for config, secret and state.
-- Docs: add Grok Bot quickstart; switch install URLs to https.
-- Skip and log Fulcra peers that return an error without data types so the sweep can process other updates.
-- Report additional channels from an already connected Fulcra owner as new requests and subscribe after a new outbox is shared back, with an optional exact channel pin override.
-- Make the message sweep interval configurable with `sweep_interval_s`, defaulting to 60 seconds.
-- Dry-run masks the wake URL in the planned webhook create command.
-- wake-test prints the response body and an auth hint on failure.
-- Default wake auth is now bearer; github-hmac remains supported.
-- License: Apache-2.0.
-- Detect Fulcra connection requests, ended connections, and new messages.
-- Set up direct record webhooks and send signed wakes from the poller.
-- Provide dry-run, status, and test wakes, plus a detached or systemd user runner with unattended secret-file support.
+## [0.2.0] - 2026-12-09
+
+### Added
+
+- Added `sweep_interval_s` to configure the message sweep interval, with a default of 60 seconds (#5).
+- Added a `sweep_ok` log line with channel count, record count, and elapsed milliseconds (#11).
+- Logged a scrubbed tail of stderr when `fulcra-api` exits unsuccessfully (#10).
+- Updated `wake-test` to print the scrubbed response body on HTTP failure and an authentication hint for 401 or 403.
+
+### Changed
+
+- Made `bearer` the default for wake authentication and kept `github-hmac` as an option.
+- Replaced the `data-updates` sweep with one `get-records` call per connected channel (#11).
+- Set an 8-second timeout per `fulcra-api` attempt and logged one immediate retry as `fulcra_retry` after a failed exit or timeout (#12).
+
+### Fixed
+
+- Matched connections by owner and exact `Event/<uuid>` so a new channel from a connected owner raises a new request (#4).
+- Subscribed to the new channel once a new outbox was shared back with its owner, with an exact channel pin available as an override (#6).
+- Skipped shared entries reporting errors in the former `data-updates` sweep (#7), later replaced by the per-channel sweep (#11).
+- Masked the wake URL in the webhook creation command shown by dry-run.
+- Fixed package builds by dropping the obsolete license classifier and keeping the SPDX license expression.
+- Excluded generated `build/` and `dist/` directories from version control.
+
+### Removed
+
+- Removed the `sweep_peer_skipped` log when the per-channel sweep replaced `data-updates` (#11).
+
+### Documentation
+
+- Added a Grok Bot quickstart with HTTPS install URLs and guidance on keeping config, secret, and state under `/workspace` (#8, #9).
+- Clarified which wake authentication modes were tested with a Grok Bot routine webhook.
+- Documented that immediate single-record writes trigger webhooks and batch writes rely on the sweep (#11).
+
+## [0.1.0] - 2026-12-08
+
+### Added
+
+- Released the initial Fulcra poller to detect connection requests, ended connections, and new messages.
+- Set up direct record webhooks and sent authenticated wakes for poller findings.
+- Checked outgoing channels for existing answers before waking on a message found by the sweep.
+- Added atomic state storage, a process lock, and a runner heartbeat.
+- Added CLI commands for setup, one-shot and daemon runs, dry-run previews, status, and test wakes.
+- Added detached and systemd user runners with secret-file support for unattended use.
+- Released the package under the Apache-2.0 license.
+
+### Documentation
+
+- Added the specification, design notes, setup guide, and receiver examples.
+- Documented exact, case-sensitive matching for `agent_names`.
