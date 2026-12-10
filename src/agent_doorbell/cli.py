@@ -67,7 +67,7 @@ def _install(args: argparse.Namespace) -> int:
         print(config_error, file=sys.stderr)
         return 1
     if args.systemd:
-        return install.install_systemd()
+        return install.install_systemd(path.absolute())
     install.ensure_daemon(cfg.state_dir, quiet=args.ensure)
     return 0
 
