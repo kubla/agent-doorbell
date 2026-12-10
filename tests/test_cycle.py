@@ -141,6 +141,18 @@ class CycleTests(unittest.TestCase):
             [Status.CONNECTED] * 3 + [Status.WANTS_TO_CONNECT],
         )
 
+    def test_quiet_cycle_prunes_seen_on_save(self):
+        send = Mock()
+        deps = replace(self.deps("https://example.invalid/wake", sweep_interval_s=900), send=send)
+        self.baseline(deps)
+        seen = {"ancient": NOW - timedelta(days=45), "recent": NOW}
+        self.store.save(replace(self.store.load(), seen=seen))
+
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
+
+        send.assert_not_called()
+        self.assertEqual(json.loads(self.store.state_path.read_text())["seen"], {"recent": NOW.isoformat()})
+
     def test_daemon_reconciles_only_on_startup_with_fresh_state(self):
         deps = self.deps("https://wake.example", sweep_interval_s=7200)
         self.baseline(deps)

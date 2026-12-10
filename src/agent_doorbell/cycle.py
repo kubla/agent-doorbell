@@ -163,6 +163,7 @@ def run_cycle(deps: Deps, now: datetime, dry_run: bool = False, *, reconcile: bo
                         log("wake_failed", status=wake_status)
 
         if not dry_run:
+            state = core.prune_seen(state, now)
             store.save(state)
             store.write_heartbeat(now, ok=True)
         return CycleReport("ok", channels, planned_creates, wake_body, wake_status)
