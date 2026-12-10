@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from agent_doorbell.cycle import Deps, run_cycle
+from agent_doorbell.cycle import Deps, run_cycle, run_daemon
 from agent_doorbell.fulcra import Fulcra
 from agent_doorbell.model import ChannelRef, Config, Ok, Secret, Status
 from agent_doorbell.store import Store
@@ -140,6 +140,26 @@ class CycleTests(unittest.TestCase):
             [state.channels[ChannelRef(f"peer-{n}", event(n))].status for n in range(1, 5)],
             [Status.CONNECTED] * 3 + [Status.WANTS_TO_CONNECT],
         )
+
+    def test_daemon_reconciles_only_on_startup_with_fresh_state(self):
+        deps = self.deps("https://wake.example", sweep_interval_s=7200)
+        self.baseline(deps)
+        restart_time = NOW + timedelta(minutes=1)
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, restart_time)
+        self.assertNotIn(["webhook", "list"], self.calls()[call_count:])
+
+        call_count = len(self.calls())
+        list_counts = []
+
+        def sleep(_delay):
+            list_counts.append(self.calls()[call_count:].count(["webhook", "list"]))
+            if len(list_counts) == 2:
+                raise StopIteration
+
+        with self.assertRaises(StopIteration):
+            run_daemon(deps, lambda: restart_time, sleep)
+        self.assertEqual(list_counts, [1, 1])
 
     def test_hourly_reconcile_recreates_missing_webhook(self):
         deps = replace(self.deps("https://wake.example", sweep_interval_s=7200), send=Mock())
