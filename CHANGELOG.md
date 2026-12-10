@@ -2,6 +2,16 @@
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-10
+
+### Fixed
+
+- Skipped peer records during parsing if `recipients` is not a list of strings, `start_time` is missing or lacks a time zone, or `id` is invalid. These records can no longer crash the daemon, corrupt `state.json`, or stall the sweep cursor.
+- Redacted the wake URL’s query string, fragment, and individual query values from responses echoed by `wake-test`.
+- Reconciled webhooks when the daemon starts (B10).
+- Pruned seen entries older than 30 days on every save (B14).
+- Updated `install --systemd` to write `DOORBELL_CONFIG` into the unit so non-default config paths work.
+
 ## [0.2.2] - 2026-12-09
 
 ### Changed

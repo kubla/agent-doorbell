@@ -210,6 +210,15 @@ class CLICommandTest(unittest.TestCase):
                 "<redacted> <redacted>\n",
             )
 
+    def test_wake_test_redacts_echoed_query(self):
+        token = "wake-query-canary-7f3b90"
+        query = f"token={token}"
+        with Receiver([500], bodies=[f"POST /wake?{query}".encode()]) as receiver:
+            self.configure(f"{receiver.url}?{query}")
+            stdout, stderr = self.invoke("wake-test", code=1)
+            self.assertNotIn(token, stdout + stderr)
+            self.assertEqual(stdout, "wake-test: HTTP 500\nresponse: POST <redacted>?<redacted>\n")
+
     def test_wake_test_truncates_stripped_response(self):
         with Receiver([500], bodies=[b" \n" + "é".encode() * 501 + b" \t"]) as receiver:
             self.configure(receiver.url)

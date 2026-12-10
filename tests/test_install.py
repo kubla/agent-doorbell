@@ -1,16 +1,18 @@
 import io
 import json
+import os
 import shlex
 import stat
 import subprocess
 import sys
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from agent_doorbell.cli import main
 from agent_doorbell.install import install_systemd, unit_text
 from tests.fakes.receiver import Receiver
 
@@ -117,10 +119,12 @@ class InstallTest(unittest.TestCase):
             self.assertRegex(self.invoke("install", "--ensure").stdout, r"^started \(pid \d+\)\n$")
 
     def test_unit_text(self):
-        self.assertEqual(unit_text("/opt/doorbell/bin/python"), """[Unit]
+        config = Path("/home/me/.config/doorbell/config.toml")
+        self.assertEqual(unit_text("/opt/doorbell/bin/python", config), """[Unit]
 Description=agent-doorbell
 
 [Service]
+Environment="DOORBELL_CONFIG=/home/me/.config/doorbell/config.toml"
 ExecStart=/opt/doorbell/bin/python -m agent_doorbell run --daemon
 Restart=always
 RestartSec=30
@@ -129,11 +133,36 @@ RestartSec=30
 WantedBy=default.target
 """)
 
+    def test_unit_text_escapes_config_path(self):
+        config = Path('/tmp/quote"back\\percent%line\nbreak.toml')
+        self.assertIn(
+            r'Environment="DOORBELL_CONFIG=/tmp/quote\"back\\percent%%line\nbreak.toml"',
+            unit_text("/opt/doorbell/bin/python", config).splitlines(),
+        )
+
+    def test_install_systemd_custom_config(self):
+        self.config = self.config.with_name("custom config.toml")
+        self.configure()
+        self.env["DOORBELL_CONFIG"] = self.config.name
+        with (
+            chdir(self.config.parent),
+            patch.dict(os.environ, self.env, clear=True),
+            patch("agent_doorbell.install.logged_in", return_value=True),
+            patch("agent_doorbell.install.subprocess.run") as run,
+        ):
+            run.return_value.stdout = "running\n"
+            self.assertEqual(main(["install", "--systemd"]), 0)
+        unit = self.home / ".config/systemd/user/agent-doorbell.service"
+        self.assertIn(
+            f'Environment="DOORBELL_CONFIG={self.config}"',
+            unit.read_text(encoding="utf-8").splitlines(),
+        )
+
     def test_systemd_offline(self):
         output = io.StringIO()
         with patch("agent_doorbell.install.subprocess.run") as run, redirect_stdout(output):
             run.return_value.stdout = "offline\n"
-            self.assertEqual(install_systemd(), 1)
+            self.assertEqual(install_systemd(self.config), 1)
         run.assert_called_once_with(
             ("systemctl", "--user", "is-system-running"), capture_output=True, text=True,
         )

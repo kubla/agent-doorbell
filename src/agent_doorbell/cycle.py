@@ -79,7 +79,7 @@ def _sweep(
     return tuple(items), now
 
 
-def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:
+def run_cycle(deps: Deps, now: datetime, dry_run: bool = False, *, reconcile: bool = False) -> CycleReport:
     fulcra, cfg, store, log = deps.fulcra, deps.cfg, deps.store, deps.log
     with store.lock() as got:
         if not got:
@@ -107,7 +107,7 @@ def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:
 
         reconcile_interval = timedelta(seconds=RECONCILE_S)
         last_reconcile = state.last_reconcile if state is not None else now - reconcile_interval
-        if first or now - last_reconcile >= reconcile_interval:
+        if first or reconcile or now - last_reconcile >= reconcile_interval:
             subs = fulcra.webhook_list(cfg.wake_url)
             if isinstance(subs, Failed):
                 log("webhook_list_failed", kind=subs.kind)
@@ -163,12 +163,15 @@ def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:
                         log("wake_failed", status=wake_status)
 
         if not dry_run:
+            state = core.prune_seen(state, now)
             store.save(state)
             store.write_heartbeat(now, ok=True)
         return CycleReport("ok", channels, planned_creates, wake_body, wake_status)
 
 
 def run_daemon(deps: Deps, now: Callable[[], datetime], sleep: Callable[[float], None]) -> None:
+    first_cycle = True
     while True:
-        run_cycle(deps, now())
+        run_cycle(deps, now(), reconcile=first_cycle)
+        first_cycle = False
         sleep(POLL_S * random.uniform(0.9, 1.1))

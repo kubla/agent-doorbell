@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from agent_doorbell.cycle import Deps, run_cycle
+from agent_doorbell.cycle import Deps, run_cycle, run_daemon
 from agent_doorbell.fulcra import Fulcra
 from agent_doorbell.model import ChannelRef, Config, Ok, Secret, Status
 from agent_doorbell.store import Store
@@ -140,6 +140,38 @@ class CycleTests(unittest.TestCase):
             [state.channels[ChannelRef(f"peer-{n}", event(n))].status for n in range(1, 5)],
             [Status.CONNECTED] * 3 + [Status.WANTS_TO_CONNECT],
         )
+
+    def test_quiet_cycle_prunes_seen_on_save(self):
+        send = Mock()
+        deps = replace(self.deps("https://example.invalid/wake", sweep_interval_s=900), send=send)
+        self.baseline(deps)
+        seen = {"ancient": NOW - timedelta(days=45), "recent": NOW}
+        self.store.save(replace(self.store.load(), seen=seen))
+
+        self.run_checked_cycle(deps, NOW + timedelta(minutes=1))
+
+        send.assert_not_called()
+        self.assertEqual(json.loads(self.store.state_path.read_text())["seen"], {"recent": NOW.isoformat()})
+
+    def test_daemon_reconciles_only_on_startup_with_fresh_state(self):
+        deps = self.deps("https://wake.example", sweep_interval_s=7200)
+        self.baseline(deps)
+        restart_time = NOW + timedelta(minutes=1)
+        call_count = len(self.calls())
+        self.run_checked_cycle(deps, restart_time)
+        self.assertNotIn(["webhook", "list"], self.calls()[call_count:])
+
+        call_count = len(self.calls())
+        list_counts = []
+
+        def sleep(_delay):
+            list_counts.append(self.calls()[call_count:].count(["webhook", "list"]))
+            if len(list_counts) == 2:
+                raise StopIteration
+
+        with self.assertRaises(StopIteration):
+            run_daemon(deps, lambda: restart_time, sleep)
+        self.assertEqual(list_counts, [1, 1])
 
     def test_hourly_reconcile_recreates_missing_webhook(self):
         deps = replace(self.deps("https://wake.example", sweep_interval_s=7200), send=Mock())
@@ -295,6 +327,30 @@ class CycleTests(unittest.TestCase):
         [(_, body)] = receiver.requests
         [item] = json.loads(body)["items"]
         self.assertEqual(item["record_id"], "batch-message")
+
+    def test_sweep_skips_malformed_peer_records(self):
+        deps = self.deps("https://example.invalid/wake")
+        self.incoming(1, 2)
+        self.prepare_sweep(deps)
+        self.records(event(1),
+                     {"id": "bad-recipients", "kind": "message", "recipients": [{"name": "me"}]},
+                     {"id": "naive-time", "kind": "message", "start_time": "2026-12-08T13:45:00"})
+        self.records(event(2), {"id": "valid", "kind": "message", "recipients": ["me"]})
+
+        for now, status in ((NOW, 503), (NOW + timedelta(minutes=1), 200)):
+            with self.subTest(status=status):
+                send = Mock(return_value=Ok(WakeResponse(status, "")))
+                result = self.run_checked_cycle(replace(deps, send=send), now)
+                self.assertEqual(result.outcome, "ok")
+                self.assertEqual(result.wake_status, status)
+                send.assert_called_once()
+                [item] = json.loads(send.call_args.args[1])["items"]
+                self.assertEqual((item["type"], item["peer_userid"], item["record_id"]),
+                                 ("message", "peer-2", "valid"))
+                state = self.store.load()
+                self.assertEqual(state.sweep_cursor, now)
+                self.assertEqual([item.record.id for item in state.pending],
+                                 ["valid"] if status == 503 else [])
 
     def test_sweep_continues_after_peer_read_failure(self):
         self.check_partial_sweep("fail_on", event(2), "exit")

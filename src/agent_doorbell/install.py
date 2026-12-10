@@ -60,11 +60,15 @@ def ensure_daemon(state_dir: Path, *, quiet: bool = False) -> None:
     print(f"started (pid {child.pid})")
 
 
-def unit_text(python: str) -> str:
+def unit_text(python: str, config: Path) -> str:
+    escaped_config = str(config).translate(str.maketrans({
+        "\\": r"\\", '"': r'\"', "%": "%%", "\n": r"\n",
+    }))
     return (
         "[Unit]\n"
         "Description=agent-doorbell\n\n"
         "[Service]\n"
+        f'Environment="DOORBELL_CONFIG={escaped_config}"\n'
         f"ExecStart={python} -m agent_doorbell run --daemon\n"
         "Restart=always\n"
         "RestartSec=30\n\n"
@@ -77,7 +81,7 @@ def _unit_path() -> Path:
     return Path.home() / ".config" / "systemd" / "user" / _UNIT
 
 
-def install_systemd() -> int:
+def install_systemd(config: Path) -> int:
     try:
         status = subprocess.run(
             (*_SYSTEMCTL, "is-system-running"), capture_output=True, text=True,
@@ -90,7 +94,7 @@ def install_systemd() -> int:
         return 1
 
     path = _unit_path()
-    unit = unit_text(sys.executable)
+    unit = unit_text(sys.executable, config)
     if not path.exists() or path.read_text(encoding="utf-8") != unit:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(unit, encoding="utf-8")

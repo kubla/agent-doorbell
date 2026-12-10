@@ -97,6 +97,19 @@ class HeaderTests(unittest.TestCase):
 
 
 class ScrubResponseTests(unittest.TestCase):
+    def test_redacts_query_values_and_fragment(self):
+        token = "QzT9kVw2LmN4pR7s"
+        url = f"https://hooks.example.invalid/r/abc?token={token}&x=1#frag9"
+        for body, expected in (
+            (f"Not Found: POST /r/abc?token={token}&x=1", "Not Found: POST <redacted>?<redacted>"),
+            (f"bad token={token}", "bad token=<redacted>"),
+            ("x=1", "x=<redacted>"),
+            ("frag9", "<redacted>"),
+            ("unknown route", "unknown route"),
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(scrub_response(body, url, Secret("secret")), expected)
+
     def test_replaces_all_literal_values(self):
         url = "https://example.invalid/hook?key=value"
         secret = Secret("secret.*")

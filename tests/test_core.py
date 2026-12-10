@@ -198,6 +198,16 @@ class CoreTests(unittest.TestCase):
         own = (OwnRecord(RecordId("reply"), answered.id), OwnRecord(RecordId("new"), None))
         self.assertEqual(core.drop_answered(messages, own), (messages[1],))
 
+    def test_prune_seen(self):
+        old = NOW - timedelta(days=31)
+        cutoff = NOW - timedelta(days=30)
+        state = replace(core.initial_state(UserId("me"), {}, NOW), seen={"old": old, "boundary": cutoff})
+
+        pruned = core.prune_seen(state, NOW)
+
+        self.assertEqual(pruned.seen, {"boundary": cutoff})
+        self.assertEqual(state.seen, {"old": old, "boundary": cutoff})
+
     def test_pending_and_delivered(self):
         old = NOW - timedelta(days=31)
         cutoff = NOW - timedelta(days=30)

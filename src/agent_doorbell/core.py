@@ -167,8 +167,13 @@ def add_pending(state: State, items: Iterable[WakeItem]) -> State:
     return replace(state, pending=tuple(pending))
 
 
-def mark_delivered(state: State, now: datetime) -> State:
+def prune_seen(state: State, now: datetime) -> State:
     cutoff = now - timedelta(days=30)
     seen = {key: delivered for key, delivered in state.seen.items() if delivered >= cutoff}
+    return replace(state, seen=seen)
+
+
+def mark_delivered(state: State, now: datetime) -> State:
+    seen = dict(state.seen)
     seen.update((item.key, now) for item in state.pending)
-    return replace(state, pending=(), seen=seen)
+    return prune_seen(replace(state, pending=(), seen=seen), now)
