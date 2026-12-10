@@ -2,6 +2,12 @@
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-09
+
+### Changed
+
+- Removed two redundant first-run guards in `cycle.py`. The first run stays silent because the initial state has no pending items. No behavior change.
+
 ## [0.2.1] - 2026-12-09
 
 ### Changed

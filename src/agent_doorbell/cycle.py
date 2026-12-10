@@ -103,7 +103,7 @@ def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:
         channels = core.derive_channels(
             prev, core.candidates(incoming.value, cfg.pins), outgoing.value, cfg.pins
         )
-        items = () if first else core.poll_items(prev, channels)
+        items = core.poll_items(prev, channels)
 
         reconcile_interval = timedelta(seconds=RECONCILE_S)
         last_reconcile = state.last_reconcile if state is not None else now - reconcile_interval
@@ -143,7 +143,7 @@ def run_cycle(deps: Deps, now: datetime, dry_run: bool = False) -> CycleReport:
 
         wake_body = None
         wake_status = None
-        if not first and state.pending:
+        if state.pending:
             body = wake.build_body(state.pending, state.our_userid, deps.version, now)
             if dry_run:
                 wake_body = body
