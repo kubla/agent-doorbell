@@ -80,14 +80,28 @@ def parse_outgoing(stdout: str) -> tuple[OutgoingShare, ...]:
 def parse_records(stdout: str) -> tuple[Record, ...]:
     records = []
     for item in _objects(stdout):
+        record_id = item.get("id")
+        raw_time = item.get("start_time")
+        if not isinstance(record_id, str) or not record_id or not isinstance(raw_time, str):
+            continue
+        try:
+            start_time = datetime.fromisoformat(raw_time)
+        except ValueError:
+            continue
+        if start_time.utcoffset() is None:
+            continue
+        recipients = item.get("recipients")
+        if recipients is not None and (
+            not isinstance(recipients, list) or not all(isinstance(r, str) for r in recipients)
+        ):
+            continue
         try:
             kind = Kind(item.get("kind"))
         except ValueError:
             kind = None
-        recipients = item.get("recipients")
         records.append(Record(
-            RecordId(item["id"]),
-            datetime.fromisoformat(item["start_time"]),
+            RecordId(record_id),
+            start_time,
             kind,
             tuple(recipients) if recipients is not None else None,
         ))

@@ -296,6 +296,30 @@ class CycleTests(unittest.TestCase):
         [item] = json.loads(body)["items"]
         self.assertEqual(item["record_id"], "batch-message")
 
+    def test_sweep_skips_malformed_peer_records(self):
+        deps = self.deps("https://example.invalid/wake")
+        self.incoming(1, 2)
+        self.prepare_sweep(deps)
+        self.records(event(1),
+                     {"id": "bad-recipients", "kind": "message", "recipients": [{"name": "me"}]},
+                     {"id": "naive-time", "kind": "message", "start_time": "2026-12-08T13:45:00"})
+        self.records(event(2), {"id": "valid", "kind": "message", "recipients": ["me"]})
+
+        for now, status in ((NOW, 503), (NOW + timedelta(minutes=1), 200)):
+            with self.subTest(status=status):
+                send = Mock(return_value=Ok(WakeResponse(status, "")))
+                result = self.run_checked_cycle(replace(deps, send=send), now)
+                self.assertEqual(result.outcome, "ok")
+                self.assertEqual(result.wake_status, status)
+                send.assert_called_once()
+                [item] = json.loads(send.call_args.args[1])["items"]
+                self.assertEqual((item["type"], item["peer_userid"], item["record_id"]),
+                                 ("message", "peer-2", "valid"))
+                state = self.store.load()
+                self.assertEqual(state.sweep_cursor, now)
+                self.assertEqual([item.record.id for item in state.pending],
+                                 ["valid"] if status == 503 else [])
+
     def test_sweep_continues_after_peer_read_failure(self):
         self.check_partial_sweep("fail_on", event(2), "exit")
 

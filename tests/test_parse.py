@@ -59,6 +59,29 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(records[0].start_time, datetime(2026, 12, 8, 12, tzinfo=timezone.utc))
         self.assertEqual(records[1].start_time, datetime(2026, 12, 8, 12, 1, tzinfo=timezone.utc))
 
+    def test_records_skip_malformed_fields(self):
+        timestamp = "2026-12-08T12:00:00+02:00"
+        valid = {"id": "neighbor", "start_time": timestamp}
+        base = {"id": "bad", "start_time": timestamp}
+        for malformed in (
+            {**base, "recipients": [{"name": "me"}]},
+            {**base, "recipients": 5},
+            {**base, "recipients": ["me", 3]},
+            {**base, "recipients": "me"},
+            {**base, "start_time": "2026-12-08T12:00:00"},
+            {**base, "start_time": "invalid"},
+            {**base, "start_time": 5},
+            {"id": "bad"},
+            {**base, "id": 7},
+            {**base, "id": ""},
+            {"start_time": timestamp},
+        ):
+            with self.subTest(malformed=malformed):
+                [record] = parse_records(json.dumps(malformed) + "\n" + json.dumps(valid))
+                self.assertEqual(record.id, "neighbor")
+                self.assertIsNone(record.recipients)
+                self.assertIsNone(record.kind)
+
     def test_own_records(self):
         records = parse_own_records(fixture("records.jsonl"))
         self.assertEqual([record.id for record in records], [fake_id(n) for n in range(401, 405)])
