@@ -125,7 +125,7 @@ any https endpoint accepting `POST application/json`. example #1: a Grok Bot rou
 ### 6.1 body
 ```json
 {"schema":"doorbell.wake/1","sent_at":"2026-12-08T20:30:00Z",
- "source":{"tool":"agent-doorbell","version":"0.2.1","fulcra_userid":"<ours>"},
+ "source":{"tool":"agent-doorbell","version":"0.2.2","fulcra_userid":"<ours>"},
  "items":[
   {"type":"connection_request","grant_id":"…","datashare_id":"…","peer_userid":"…","peer_name":"<untrusted ≤80 chars>","channel":"Event/<uuid>"},
   {"type":"connection_ended","peer_userid":"…","channel":"Event/<uuid>"},
