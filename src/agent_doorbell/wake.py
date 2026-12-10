@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from http.client import HTTPException
 from typing import Literal
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .model import ConnectionEnded, ConnectionRequest, Failed, NewMessage, Ok, Result, Secret, UserId, WakeItem
@@ -99,8 +99,11 @@ class WakeResponse:
 
 def scrub_response(body: str, url: str, secret: Secret) -> str:
     parts = urlsplit(url)
-    values = sorted(filter(None, (url, secret.reveal(), parts.hostname, parts.path if len(parts.path) > 1 else None)),
-                    key=len, reverse=True)
+    candidates = [url, secret.reveal(), parts.hostname, parts.query, parts.fragment]
+    if len(parts.path) > 1:
+        candidates.append(parts.path)
+    candidates.extend(value for _, value in parse_qsl(parts.query, keep_blank_values=False))
+    values = sorted(filter(None, candidates), key=len, reverse=True)
     if not values:
         return body
     return re.sub("|".join(map(re.escape, values)), "<redacted>", body)
