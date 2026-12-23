@@ -2,7 +2,7 @@
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-23
 
 - Added opt-in share webhooks, immediate reconciliation and catch-up for new connections.
 - Added exact channel selection and a switch for messages without recipients.
