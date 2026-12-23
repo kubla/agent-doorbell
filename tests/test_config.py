@@ -145,3 +145,15 @@ cmd = ["fake-fulcra", "--fixture"]
         self.contents = self.contents.replace('["agent"]', '[]')
         self.write_config()
         self.assert_config_error()
+
+    def test_scope_requires_pins_and_flags_require_booleans(self):
+        original = self.contents
+        for line in ('peers_only = true', 'share_events = "false"', 'include_unaddressed = 1'):
+            self.contents = line + "\n" + original
+            self.write_config()
+            self.assert_config_error()
+
+    def test_scope_in_wrong_table_fails_closed(self):
+        self.contents += 'peers_only = true\n'
+        self.write_config()
+        self.assert_config_error()

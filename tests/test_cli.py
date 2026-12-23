@@ -276,3 +276,30 @@ class CLICommandTest(unittest.TestCase):
         self.store.state_path.write_text("invalid")
         _, stderr = self.invoke("status", code=3)
         self.assertIn("state.json is unreadable", stderr)
+
+    def test_claim_lifecycle_and_lock_contention(self):
+        self.configure()
+        self.incoming()
+        (self.scenario / "outgoing.jsonl").write_text(json.dumps({
+            "fulcra_data_types": ["Event/00000000-0000-4000-8000-000000000002"],
+            "permissions": [{"allowed_fulcra_userid": "peer-1"}],
+        }))
+        self.invoke("run", "--once")
+        args = ("peer-1", CHANNEL, "record")
+        self.invoke("claim", "other", CHANNEL, "record", code=4)
+        with self.store.lock():
+            self.invoke("run", "--once", "--reconcile", code=75)
+            self.invoke("claim", *args, code=75)
+        token, _ = self.invoke("claim", *args)
+        self.invoke("claim", *args, code=75)
+        self.invoke("complete", *args, token.strip())
+        self.invoke("claim", *args, code=10)
+        self.assertEqual(stat.S_IMODE((self.store.state_dir / "handled.json").stat().st_mode), 0o600)
+
+    def test_share_preview_redacts_destination(self):
+        self.configure("https://wake.example/private-path")
+        self.config.write_text("share_events = true\n" + self.config.read_text())
+        out, _ = self.invoke("run", "--once", "--dry-run")
+        self.assertIn("--event share.received", out)
+        self.assertNotIn("private-path", out)
+        self.assertFalse(any(c[:2] == ["webhook", "create"] for c in self.calls()))

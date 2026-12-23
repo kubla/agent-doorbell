@@ -15,6 +15,9 @@ def assert_allowlisted(testcase, calls):
                 if (UTC_TIMESTAMP.fullmatch(start) and UTC_TIMESTAMP.fullmatch(end)
                         and (not options or (len(options) == 2 and options[0] == "--user-id" and options[1]))):
                     continue
+            case ["webhook", "create", "--event", "share.received", "--url", url,
+                  "--secret", secret, "--arguments", "{}"] if url and secret:
+                continue
             case ["webhook", "create", "--event", "record.write", "--url", url,
                   "--secret", secret, "--arguments", raw] if url and secret:
                 try:

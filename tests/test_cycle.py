@@ -531,6 +531,7 @@ with Store(Path(sys.argv[1])).lock() as acquired:
         channels = dict(state.channels)
         channels[missing] = replace(channels[missing], has_webhook=False)
         self.store.save(replace(state, channels=channels))
+        self.owned_webhooks(receiver.url, 2, 3)
         before = self.store.state_path.stat().st_mtime_ns
         heartbeat = self.store.heartbeat_path.stat().st_mtime_ns
         call_count = len(self.calls())
@@ -546,3 +547,136 @@ with Store(Path(sys.argv[1])).lock() as acquired:
         self.assertEqual(self.store.heartbeat_path.stat().st_mtime_ns, heartbeat)
         self.assertEqual(receiver.requests, [])
         self.assertFalse(any(call[:2] == ["webhook", "create"] for call in self.calls()[call_count:]))
+
+    def test_share_subscription_opt_in_and_adoption(self):
+        deps = self.deps("https://wake.example")
+        deps = replace(deps, cfg=replace(deps.cfg, share_events=True))
+        self.incoming()
+        self.assertTrue(run_cycle(deps, NOW, dry_run=True).create_share)
+        self.assertFalse(self.store.state_path.exists())
+        self.baseline(deps)
+        self.assertEqual(self.store.load().share_webhook_id, "wh-share")
+        self.jsonl("webhooks.jsonl", {"url": deps.cfg.wake_url, "event": "share.received", "id": "existing"})
+        run_cycle(deps, NOW, reconcile=True)
+        self.assertEqual(self.store.load().share_webhook_id, "existing")
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["webhook", "create"]]), 1)
+        self.assertEqual(run_cycle(self.deps(deps.cfg.wake_url), NOW, reconcile=True).unmanaged, ("existing",))
+
+    def test_uncertain_inventory_defers_all_creates_then_retries(self):
+        deps = self.deps("https://wake.example")
+        deps = replace(deps, cfg=replace(deps.cfg, share_events=True))
+        control = self.scenario / "fail_on"
+        control.write_text("webhook list\n")
+        self.assertTrue(self.baseline(deps).list_failed)
+        self.assertFalse(any(c[:2] == ["webhook", "create"] for c in self.calls()))
+        control.unlink()
+        run_cycle(deps, NOW + timedelta(seconds=5))
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["webhook", "create"]]), 4)
+
+    def test_new_grant_catches_greeting_without_moving_global_cursor(self):
+        receiver = self.receiver()
+        deps = replace(self.deps(receiver.url, sweep_interval_s=900),
+                       read_clock=lambda: NOW + timedelta(seconds=9))
+        self.incoming(1)
+        self.baseline(deps)
+        self.incoming(1, 2)
+        self.owned_webhooks(receiver.url, 1)
+        self.records(event(2), {"id": "greeting", "kind": "message", "start_time": "2026-12-08T14:00:07Z"})
+        run_cycle(deps, NOW + timedelta(seconds=5), reconcile=True)
+        calls = self.calls()
+        read = next(c for c in calls if c[0] == "get-records")
+        self.assertEqual(read[1], event(2))
+        self.assertEqual(read[3], "2026-12-08T14:00:09Z")
+        self.assertLess(max(i for i,c in enumerate(calls) if c[:2] == ["webhook", "create"]), calls.index(read))
+        self.assertEqual(self.store.load().sweep_cursor, NOW)
+        self.assertEqual(json.loads(receiver.requests[0][1])["items"][0]["record_id"], "greeting")
+        run_cycle(deps, NOW + timedelta(seconds=10), reconcile=True)
+        self.assertEqual(len(receiver.requests), 1)
+
+    def test_scope_and_explicit_recipients(self):
+        receiver = self.receiver()
+        deps = self.deps(receiver.url)
+        ref = ChannelRef("peer-1", event(1))
+        deps = replace(deps, cfg=replace(deps.cfg, peers_only=True, pins=frozenset({ref}),
+                                        include_unaddressed=False))
+        self.assertEqual(self.baseline(deps).planned_creates, (ref,))
+        self.records(event(1), {"id": "omit", "kind": "reply"},
+                     {"id": "broadcast", "kind": "message", "recipients": ["all"]})
+        run_cycle(deps, NOW + timedelta(seconds=61))
+        self.assertEqual(list(self.store.load().channels), [ref])
+        self.assertEqual([i["record_id"] for i in json.loads(receiver.requests[0][1])["items"]], ["broadcast"])
+
+    def test_direct_claim_and_completion_suppress_only_matching_owner_and_channel(self):
+        from agent_doorbell.ledger import Ledger
+        receiver = self.receiver()
+        deps = self.deps(receiver.url)
+        self.baseline(deps)
+        ref = ChannelRef("peer-1", event(1))
+        for n in (1, 2):
+            self.records(event(n), {"id": "same", "kind": "message"})
+        ledger = Ledger(self.store)
+        code, token = ledger.update(ref, "same", NOW, None)
+        self.assertEqual(code, 0)
+        self.assertEqual(ledger.update(ref, "same", NOW, None)[0], 75)
+        run_cycle(deps, NOW + timedelta(seconds=61))
+        self.assertEqual([i["peer_userid"] for i in json.loads(receiver.requests[0][1])["items"]], ["peer-2"])
+        self.assertEqual(self.store.load().pending[0].ref, ref)
+        self.assertEqual(ledger.update(ref, "same", NOW, token)[0], 0)
+        self.assertEqual(Ledger(self.store).update(ref, "same", NOW, None)[0], 10)
+        run_cycle(deps, NOW + timedelta(seconds=122))
+        self.assertEqual(len(receiver.requests), 1)
+        self.assertFalse(self.store.load().pending)
+
+    def test_crashed_handler_recovers_and_old_token_cannot_complete(self):
+        from agent_doorbell.ledger import Ledger
+        receiver = self.receiver((200, 200))
+        deps = self.deps(receiver.url)
+        deps = replace(deps, cfg=replace(deps.cfg, require_completion=True))
+        self.baseline(deps)
+        ref = ChannelRef("peer-1", event(1))
+        self.records(event(1), {"id": "retry", "kind": "message"})
+        run_cycle(deps, NOW + timedelta(minutes=1))
+        ledger = Ledger(self.store)
+        _, token = ledger.update(ref, "retry", NOW + timedelta(minutes=2), None)
+        run_cycle(deps, NOW + timedelta(minutes=11))
+        self.assertEqual(len(receiver.requests), 1)
+        later = NOW + timedelta(minutes=13)
+        run_cycle(deps, later)
+        self.assertEqual(len(receiver.requests), 2)
+        _, fresh = ledger.update(ref, "retry", later, None)
+        self.assertEqual(ledger.update(ref, "retry", later, token)[0], 4)
+        self.assertEqual(ledger.update(ref, "retry", later, fresh)[0], 0)
+        run_cycle(deps, later + timedelta(minutes=1))
+        self.assertFalse(self.store.load().pending)
+
+    def test_pending_share_retains_window_after_approval_and_read_failure(self):
+        receiver = self.receiver()
+        deps = self.deps(receiver.url)
+        self.incoming(1)
+        self.baseline(deps)
+        self.incoming(1, 4)
+        ref = ChannelRef("peer-4", event(4))
+        run_cycle(deps, NOW + timedelta(seconds=5))
+        run_cycle(deps, NOW + timedelta(hours=2))
+        self.assertEqual(self.store.load().channels[ref].catch_up_from, NOW + timedelta(seconds=5))
+        with (self.scenario / "outgoing.jsonl").open("a") as f:
+            print(json.dumps({"fulcra_data_types": [event(14)],
+                              "permissions": [{"allowed_fulcra_userid": "peer-4"}]}), file=f)
+        control = self.scenario / "fail_on"
+        control.write_text("get-records " + event(4))
+        run_cycle(deps, NOW + timedelta(hours=2, seconds=1))
+        self.assertIsNotNone(self.store.load().channels[ref].catch_up_from)
+        control.unlink()
+        run_cycle(deps, NOW + timedelta(hours=2, seconds=2))
+        self.assertIsNone(self.store.load().channels[ref].catch_up_from)
+        self.assertEqual(self.calls()[-1][2], "2026-12-08T13:59:05Z")
+        self.assertEqual(self.store.load().sweep_cursor, NOW + timedelta(hours=2))
+
+    def test_expired_and_other_destination_cannot_satisfy_share_subscription(self):
+        deps = self.deps("https://wake.example")
+        deps = replace(deps, cfg=replace(deps.cfg, share_events=True))
+        self.jsonl("webhooks.jsonl",
+                   {"url": deps.cfg.wake_url, "event": "share.received", "id": "expired",
+                    "expires_at": NOW.isoformat(), "arguments": {}},
+                   {"url": "https://elsewhere.example", "event": "share.received", "id": "other"})
+        self.assertTrue(run_cycle(deps, NOW, dry_run=True).create_share)

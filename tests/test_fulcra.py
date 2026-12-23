@@ -131,7 +131,7 @@ class FulcraTests(unittest.TestCase):
         result = self.fulcra.webhook_create(REF, URL, Secret(CANARY))
         expected = ("early diagnostic <redacted>" + suffix)[-200:]
         self.assertEqual(result, Failed("exit", "WebhookCreate exit 1", stderr=expected))
-        self.log.assert_called_once_with("fulcra_retry", call="WebhookCreate", kind="exit")
+        self.log.assert_not_called()  # Re-list before retrying an uncertain write.
 
     def test_missing_binary(self):
         fulcra = Fulcra((str(self.scenario / "missing"),), log=self.log)

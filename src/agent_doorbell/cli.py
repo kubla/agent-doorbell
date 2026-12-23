@@ -11,10 +11,15 @@ from . import __version__, install, wake
 from .config import DEFAULT_FULCRA_CMD, ConfigError, config_path, load_config
 from .cycle import CycleReport, Deps, run_cycle, run_daemon
 from .fulcra import Fulcra
-from .model import Config, Failed
+from .ledger import Ledger
+from .model import ChannelRef, Config, Failed
 from .store import StateError, Store
 
 _CONFIG_SKELETON = """agent_names = ["replace-me"]
+# require_completion = true  # Only after both wake paths use claim and complete.
+# share_events = true  # All incoming direct shares reach this URL. Configure the handler first.
+# peers_only = true    # Restrict discovery to [[peers]] below.
+# include_unaddressed = false  # Sweep only explicit recipients and "all".
 
 [wake]
 url = "https://example.invalid/replace-me"
@@ -104,6 +109,11 @@ def _dry_run_report(report: CycleReport, cfg: Config) -> int:
     for ref, channel in report.channels.items():
         webhook = "yes" if channel.has_webhook else "no"
         print(channel.status, channel.peer_name, ref.owner, ref.data_type, webhook, sep="\t")
+    for sub_id in report.unmanaged:
+        print(f"review existing subscription outside current scope: {sub_id}")
+    if report.create_share:
+        print(f"fulcra-api webhook create --event share.received --url {wake.mask_url(cfg.wake_url)} "
+              "--secret <redacted> --arguments '{}'")
     for ref in report.planned_creates:
         arguments = json.dumps({"fulcra_userid": ref.owner, "data_types": [ref.data_type]})
         print(f"fulcra-api webhook create --event record.write --url {wake.mask_url(cfg.wake_url)} "
@@ -121,17 +131,20 @@ def _dry_run_report(report: CycleReport, cfg: Config) -> int:
 def _run(args: argparse.Namespace, cfg: Config, store: Store) -> int:
     log = _file_logger(cfg.state_dir)
     deps = Deps(Fulcra(cfg.fulcra_cmd, read_only=args.dry_run, log=log), cfg, store,
-                log=log, version=__version__)
+                log=log, version=__version__, read_clock=lambda: datetime.now(UTC))
     if args.daemon:
         run_daemon(deps, lambda: datetime.now(UTC), time.sleep)
         return 0
-    report = run_cycle(deps, datetime.now(UTC), args.dry_run)
+    report = run_cycle(deps, datetime.now(UTC), args.dry_run, reconcile=args.reconcile or args.dry_run)
+    if report.list_failed:
+        print("webhook list failed, subscription changes deferred", file=sys.stderr)
+        return 1
     if report.outcome == "failed":
         print("cycle failed (see log)")
         return 1
     if report.outcome == "skipped_locked":
         print("another run holds the lock")
-        return 0
+        return 75 if args.reconcile else 0
     return _dry_run_report(report, cfg) if args.dry_run else 0
 
 
@@ -139,6 +152,7 @@ def _status(store: Store) -> int:
     state = store.load()
     print("status\tpeer_name\twebhook")
     if state is not None:
+        print(f"share.received subscription: {state.share_webhook_id or 'none observed'}")
         for channel in state.channels.values():
             webhook = "yes" if channel.has_webhook else "no"
             print(channel.status, channel.peer_name, webhook, sep="\t")
@@ -186,6 +200,14 @@ def main(argv=None) -> int:
     mode.add_argument("--once", action="store_true")
     mode.add_argument("--daemon", action="store_true")
     run.add_argument("--dry-run", action="store_true")
+    run.add_argument("--reconcile", action="store_true", help="refresh subscriptions now with --once")
+    for name in ("claim", "complete"):
+        command = commands.add_parser(name)
+        command.add_argument("owner")
+        command.add_argument("channel")
+        command.add_argument("record_id")
+        if name == "complete":
+            command.add_argument("token")
     commands.add_parser("status")
     commands.add_parser("wake-test")
     installer = commands.add_parser("install")
@@ -198,6 +220,8 @@ def main(argv=None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
+    if args.command == "run" and args.reconcile and not args.once:
+        run.error("--reconcile requires --once")
     if args.command == "run" and args.dry_run and not args.once:
         run.error("--dry-run requires --once")
     if args.command in ("install", "uninstall"):
@@ -213,6 +237,13 @@ def main(argv=None) -> int:
         store = Store(cfg.state_dir)
         if args.command == "run":
             return _run(args, cfg, store)
+        if args.command in ("claim", "complete"):
+            code, result = Ledger(store).update(
+                ChannelRef(args.owner, args.channel), args.record_id, datetime.now(UTC),
+                getattr(args, "token", None), cfg.pins if cfg.peers_only else None,
+            )
+            print(result)
+            return code
         if args.command == "status":
             return _status(store)
         return _wake_test(cfg, store)

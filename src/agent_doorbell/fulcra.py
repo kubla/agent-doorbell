@@ -56,7 +56,7 @@ class GetRecords:
 
 @dataclass(frozen=True)
 class WebhookCreate:
-    ref: ChannelRef
+    ref: ChannelRef | None
     url: str
     secret: Secret
 
@@ -96,6 +96,9 @@ def _argv(call: FulcraCall) -> list[str]:
             if user_id is not None:
                 args.extend(["--user-id", user_id])
             return args
+        case WebhookCreate(None, url, secret):
+            return ["webhook", "create", "--event", "share.received", "--url", url,
+                    "--secret", secret.reveal(), "--arguments", "{}"]
         case WebhookCreate(ref, url, secret):
             return [
                 "webhook", "create", "--event", "record.write", "--url", url,
@@ -127,7 +130,7 @@ class Fulcra:
 
     def run(self, call: FulcraCall) -> Result[str]:
         result = self._attempt(call)
-        if isinstance(result, Failed) and result.kind in ("exit", "timeout"):
+        if not isinstance(call, WRITE_CALLS) and isinstance(result, Failed) and result.kind in ("exit", "timeout"):
             self._log("fulcra_retry", call=type(call).__name__, kind=result.kind)
             return self._attempt(call)
         return result
@@ -177,5 +180,5 @@ class Fulcra:
     def get_own_records(self, data_type: DataType, start: datetime, end: datetime) -> Result[tuple[OwnRecord, ...]]:
         return self._parse(GetRecords(data_type, start, end, None), parse.parse_own_records)
 
-    def webhook_create(self, ref: ChannelRef, url: str, secret: Secret) -> Result[WebhookId]:
+    def webhook_create(self, ref: ChannelRef | None, url: str, secret: Secret) -> Result[WebhookId]:
         return self._parse(WebhookCreate(ref, url, secret), parse.parse_webhook_id)

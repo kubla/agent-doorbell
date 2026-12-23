@@ -2,6 +2,13 @@
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - Unreleased
+
+- Added opt-in share webhooks, immediate reconciliation and catch-up for new connections.
+- Added exact channel selection and a switch for messages without recipients.
+- Scoped message IDs to owner and channel. Routines can claim and complete work locally and opt into retries after HTTP acceptance.
+- Recheck webhook inventory before creating subscriptions. Report out-of-scope subscriptions in dry runs and avoid blind retries after uncertain writes.
+
 ## [0.2.3] - 2026-12-10
 
 ### Fixed
