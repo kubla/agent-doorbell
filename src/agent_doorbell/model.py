@@ -38,6 +38,7 @@ class IncomingShare:
     datashare_id: str
     peer_name: str
     share_name: str
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,8 @@ class WebhookSub:
     id: WebhookId
     url: str
     owned_channel: ChannelRef | None
+    share_received: bool = False
+    expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,8 @@ class ChannelState:
     our_channels: tuple[DataType, ...]
     has_webhook: bool
     our_outboxes_at_request: tuple[DataType, ...] | None = None
+    catch_up_from: datetime | None = None
+    webhook_id: WebhookId | None = None
 
 
 @dataclass(frozen=True)
@@ -107,7 +112,11 @@ class NewMessage:
 
     @property
     def key(self) -> str:
-        return f"msg:{self.record.id}"
+        return message_key(self.ref, self.record.id)
+
+
+def message_key(ref: ChannelRef, record_id: str) -> str:
+    return f"message:{ref.owner}|{ref.data_type}|{record_id}"
 
 
 WakeItem = ConnectionRequest | ConnectionEnded | NewMessage
@@ -122,6 +131,7 @@ class State:
     channels: Mapping[ChannelRef, ChannelState]
     pending: tuple[WakeItem, ...]
     seen: Mapping[str, datetime]
+    share_webhook_id: WebhookId | None = None
 
 
 class Secret:
@@ -149,6 +159,10 @@ class Config:
     fulcra_cmd: tuple[str, ...]
     state_dir: Path
     sweep_interval_s: int
+    require_completion: bool = False
+    share_events: bool = False
+    peers_only: bool = False
+    include_unaddressed: bool = True
 
 
 T = TypeVar("T")

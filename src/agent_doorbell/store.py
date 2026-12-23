@@ -119,6 +119,8 @@ class Store:
                     _require(channel["peer_name"], str),
                     tuple(DataType(_require(value, str)) for value in our_channels),
                     _require(channel["has_webhook"], bool),
+                    catch_up_from=_datetime(channel["catch_up_from"]) if channel.get("catch_up_from") else None,
+                    webhook_id=None if channel.get("webhook_id") is None else _require(channel["webhook_id"], str),
                     our_outboxes_at_request=None if snapshot is None else tuple(
                         DataType(_require(value, str)) for value in _require(snapshot, list)
                     ),
@@ -131,6 +133,7 @@ class Store:
                 channels,
                 tuple(_load_item(item) for item in _require(raw["pending"], list)),
                 {key: _datetime(value) for key, value in _require(raw["seen"], dict).items()},
+                raw.get("share_webhook_id"),
             )
         except FileNotFoundError:
             return None
@@ -143,10 +146,14 @@ class Store:
             "v": 1,
             "our_userid": state.our_userid,
             "baselined": state.baselined,
+            "share_webhook_id": state.share_webhook_id,
             "sweep_cursor": state.sweep_cursor.isoformat(),
             "last_reconcile": state.last_reconcile.isoformat(),
             "channels": {
-                f"{ref.owner}|{ref.data_type}": asdict(channel)
+                f"{ref.owner}|{ref.data_type}": {
+                    **asdict(channel),
+                    "catch_up_from": channel.catch_up_from.isoformat() if channel.catch_up_from else None,
+                }
                 for ref, channel in state.channels.items()
             },
             "pending": [_dump_item(item) for item in state.pending],

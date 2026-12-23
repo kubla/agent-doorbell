@@ -61,7 +61,7 @@ def main() -> int:
         case ["webhook", "create", *_]:
             arguments = json.loads(args[args.index("--arguments") + 1])
             print(json.dumps({
-                "id": "wh-" + arguments["data_types"][0].split("/", 1)[1],
+                "id": "wh-" + arguments["data_types"][0].split("/", 1)[1] if arguments else "wh-share",
                 "secret": args[args.index("--secret") + 1],
                 "url": args[args.index("--url") + 1],
             }))

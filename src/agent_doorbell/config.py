@@ -82,14 +82,32 @@ def load_config(path: Path | None, env: Mapping[str, str]) -> Config:
     if type(sweep_interval_s) is not int or sweep_interval_s < 1:
         raise ConfigError("sweep_interval_s must be a positive integer")
 
+    peers = config.get("peers", [])
+    if not isinstance(peers, list) or any(
+        not isinstance(peer, dict) or not all(isinstance(peer.get(key), str) and peer[key]
+                                               for key in ("fulcra_userid", "data_type"))
+        for peer in peers
+    ):
+        raise ConfigError("Each [[peers]] entry requires fulcra_userid and data_type")
+    flags = {}
+    for key, default in (("require_completion", False), ("share_events", False), ("peers_only", False), ("include_unaddressed", True)):
+        if any(key in table for table in [wake, config.get("fulcra", {}), *peers]):
+            raise ConfigError(f"{key} belongs above all TOML tables")
+        value = config.get(key, default)
+        if type(value) is not bool:
+            raise ConfigError(f"{key} must be a boolean")
+        flags[key] = value
+    if flags["peers_only"] and not config.get("peers"):
+        raise ConfigError("peers_only requires at least one [[peers]] entry")
     return Config(
+        **flags,
         wake_url=wake_url,
         auth=auth,
         secret=Secret(secret),
         agent_names=tuple(agent_names),
         pins=frozenset(
             ChannelRef(UserId(peer["fulcra_userid"]), DataType(peer["data_type"]))
-            for peer in config.get("peers", [])
+            for peer in peers
         ),
         fulcra_cmd=tuple(config.get("fulcra", {}).get("cmd", DEFAULT_FULCRA_CMD)),
         sweep_interval_s=sweep_interval_s,

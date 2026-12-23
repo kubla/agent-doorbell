@@ -43,6 +43,15 @@ def is_event_type(s: str) -> bool:
     return re.fullmatch(r"Event/[0-9a-f-]{36}", s) is not None
 
 
+def _timestamp(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    stamp = datetime.fromisoformat(value)
+    if stamp.utcoffset() is None:
+        raise ValueError("missing timezone")
+    return stamp
+
+
 def parse_incoming(stdout: str) -> tuple[IncomingShare, ...]:
     """Parse user Event channels (B1, B3)."""
     shares = []
@@ -61,6 +70,7 @@ def parse_incoming(stdout: str) -> tuple[IncomingShare, ...]:
                     grant["datashare_id"],
                     peer_name,
                     grant["datashare_name"],
+                    _timestamp(grant.get("created_at")),
                 ))
     return tuple(shares)
 
@@ -122,7 +132,7 @@ def parse_own_records(stdout: str) -> tuple[OwnRecord, ...]:
 def parse_webhooks(stdout: str, wake_url: str) -> tuple[WebhookSub, ...]:
     subscriptions = []
     for item in _objects(stdout):
-        arguments = item["arguments"]
+        arguments = item.get("arguments", {}) if item["event"] == "share.received" else item["arguments"]
         owned_channel = None
         if (
             item["url"] == wake_url
@@ -138,7 +148,12 @@ def parse_webhooks(stdout: str, wake_url: str) -> tuple[WebhookSub, ...]:
                 and is_event_type(data_types[0])
             ):
                 owned_channel = ChannelRef(UserId(arguments["fulcra_userid"]), DataType(data_types[0]))
-        subscriptions.append(WebhookSub(WebhookId(item["id"]), item["url"], owned_channel))
+        share_received = (item["url"] == wake_url and item["event"] == "share.received"
+                          and arguments in ({}, None))
+        subscriptions.append(WebhookSub(
+            WebhookId(item["id"]), item["url"], owned_channel, share_received,
+            _timestamp(item.get("expires_at")),
+        ))
     return tuple(subscriptions)
 
 

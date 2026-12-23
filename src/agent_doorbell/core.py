@@ -67,6 +67,9 @@ def derive_channels(
             our_channels=our_channels,
             has_webhook=prior is not None and prior.grant_id == cand.grant_id and prior.has_webhook,
             our_outboxes_at_request=snapshot,
+            webhook_id=prior.webhook_id if prior else None,
+            catch_up_from=(prior.catch_up_from if prior and prior.grant_id == cand.grant_id
+                           and prior.status != Status.ENDED else cand.created_at),
         )
     for ref, prior in prev.items():
         if ref not in channels:
@@ -126,13 +129,13 @@ def sweep_window(cursor: datetime, now: datetime) -> tuple[datetime, datetime]:
 
 
 def new_messages(
-    ref: ChannelRef, records: Iterable[Record], names: tuple[str, ...]
+    ref: ChannelRef, records: Iterable[Record], names: tuple[str, ...], include_unaddressed: bool = True
 ) -> tuple[NewMessage, ...]:
     recipients = set(names) | {"all"}
     return tuple(
         NewMessage(ref, record) for record in records
         if record.kind in (Kind.MESSAGE, Kind.REPLY)
-        and (record.recipients is None or recipients.intersection(record.recipients))
+        and (include_unaddressed if record.recipients is None else recipients.intersection(record.recipients))
     )
 
 
@@ -161,6 +164,9 @@ def add_pending(state: State, items: Iterable[WakeItem]) -> State:
     pending = list(state.pending)
     known_keys = set(state.seen) | {item.key for item in pending}
     for item in items:
+        # Old delivered entries lack a channel. Honor them only until normal expiry.
+        if isinstance(item, NewMessage) and f"msg:{item.record.id}" in known_keys:
+            continue
         if item.key not in known_keys:
             pending.append(item)
             known_keys.add(item.key)
